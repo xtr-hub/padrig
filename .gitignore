@@ -1,0 +1,15 @@
+# Build artifacts
+build/
+scratch/
+*.o
+*.a
+*.dSYM/
+*.out
+vpad
+
+# Editor / OS noise
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*~
