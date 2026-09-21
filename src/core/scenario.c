@@ -1,0 +1,311 @@
+#include "vpad/scenario.h"
+
+#include <ctype.h>
+#include <errno.h>
+#include <math.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define VPAD_LINE_MAX 4096
+
+static void set_error(char *err, size_t errcap, const char *fmt, ...) {
+    if (!err || errcap == 0) return;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(err, errcap, fmt, ap);
+    va_end(ap);
+}
+
+static const char *skip_ws(const char *p) {
+    while (*p && isspace((unsigned char)*p)) ++p;
+    return p;
+}
+
+/* Finds a top-level flat JSON key (objects only; scenarios are flat). */
+static const char *find_key(const char *line, const char *key) {
+    char pattern[96];
+    if (snprintf(pattern, sizeof(pattern), "\"%s\"", key) >= (int)sizeof(pattern)) return NULL;
+    const char *p = line;
+    while ((p = strstr(p, pattern)) != NULL) {
+        const char *q = skip_ws(p + strlen(pattern));
+        if (*q == ':') return skip_ws(q + 1);
+        ++p;
+    }
+    return NULL;
+}
+
+static bool get_number(const char *line, const char *key, double *out) {
+    const char *p = find_key(line, key);
+    if (!p) return false;
+    errno = 0;
+    char *end = NULL;
+    double v = strtod(p, &end);
+    if (end == p || errno == ERANGE) return false;
+    if (*end && !isspace((unsigned char)*end) && *end != ',' && *end != '}') return false;
+    *out = v;
+    return true;
+}
+
+static bool get_string(const char *line, const char *key, char *out, size_t cap) {
+    const char *p = find_key(line, key);
+    if (!p || *p != '"' || cap == 0) return false;
+    ++p;
+    size_t n = 0;
+    while (*p && *p != '"') {
+        char c = *p++;
+        if (c == '\\') {
+            if (!*p) return false;
+            char esc = *p++;
+            switch (esc) {
+                case '"': c = '"'; break;
+                case '\\': c = '\\'; break;
+                case '/': c = '/'; break;
+                case 'n': c = '\n'; break;
+                case 't': c = '\t'; break;
+                case 'r': c = '\r'; break;
+                default: return false;
+            }
+        }
+        if (n + 1 >= cap) return false;
+        out[n++] = c;
+    }
+    if (*p != '"') return false;
+    out[n] = '\0';
+    return true;
+}
+
+static bool get_bool(const char *line, const char *key, bool *out) {
+    const char *p = find_key(line, key);
+    if (!p) return false;
+    if (strncmp(p, "true", 4) == 0) {
+        *out = true;
+        return true;
+    }
+    if (strncmp(p, "false", 5) == 0) {
+        *out = false;
+        return true;
+    }
+    return false;
+}
+
+bool vpad_scenario_push(vpad_scenario_t *scenario, const vpad_event_t *event) {
+    if (!scenario || !event) return false;
+    if (scenario->count == scenario->capacity) {
+        size_t next = scenario->capacity ? scenario->capacity * 2 : 16;
+        vpad_event_t *grown = realloc(scenario->events, next * sizeof(*grown));
+        if (!grown) return false;
+        scenario->events = grown;
+        scenario->capacity = next;
+    }
+    scenario->events[scenario->count++] = *event;
+    return true;
+}
+
+void vpad_scenario_free(vpad_scenario_t *scenario) {
+    if (!scenario) return;
+    free(scenario->events);
+    scenario->events = NULL;
+    scenario->count = 0;
+    scenario->capacity = 0;
+}
+
+static bool parse_line(const char *line, int lineno, vpad_event_t *ev, char *err,
+                       size_t errcap) {
+    memset(ev, 0, sizeof(*ev));
+    char op[32];
+    if (!get_number(line, "t", &ev->time_s)) {
+        set_error(err, errcap, "line %d: missing numeric \"t\"", lineno);
+        return false;
+    }
+    if (ev->time_s < 0.0) {
+        set_error(err, errcap, "line %d: \"t\" must be >= 0", lineno);
+        return false;
+    }
+    if (!get_string(line, "op", op, sizeof(op))) {
+        set_error(err, errcap, "line %d: missing string \"op\"", lineno);
+        return false;
+    }
+
+    double index_value = 0.0;
+    if (get_number(line, "index", &index_value)) {
+        if (index_value < 0.0 || index_value > 3.0) {
+            set_error(err, errcap, "line %d: \"index\" must be 0..3", lineno);
+            return false;
+        }
+        ev->index = (int)index_value;
+    }
+
+    if (strcmp(op, "connect") == 0) {
+        ev->type = VPAD_EVENT_CONNECT;
+    } else if (strcmp(op, "disconnect") == 0) {
+        ev->type = VPAD_EVENT_DISCONNECT;
+    } else if (strcmp(op, "neutral") == 0) {
+        ev->type = VPAD_EVENT_NEUTRAL;
+    } else if (strcmp(op, "press") == 0 || strcmp(op, "release") == 0 ||
+               strcmp(op, "button") == 0) {
+        char name[48];
+        if (!get_string(line, "button", name, sizeof(name))) {
+            set_error(err, errcap, "line %d: \"%s\" needs string \"button\"", lineno, op);
+            return false;
+        }
+        if (!vpad_button_from_name(name, &ev->button)) {
+            set_error(err, errcap, "line %d: unknown button \"%s\"", lineno, name);
+            return false;
+        }
+        if (strcmp(op, "press") == 0) {
+            ev->type = VPAD_EVENT_PRESS;
+            ev->pressed = true;
+        } else if (strcmp(op, "release") == 0) {
+            ev->type = VPAD_EVENT_RELEASE;
+            ev->pressed = false;
+        } else {
+            ev->type = VPAD_EVENT_BUTTON;
+            if (!get_bool(line, "pressed", &ev->pressed)) {
+                set_error(err, errcap, "line %d: \"button\" needs boolean \"pressed\"", lineno);
+                return false;
+            }
+        }
+    } else if (strcmp(op, "trigger") == 0) {
+        char axis[16];
+        if (!get_string(line, "axis", axis, sizeof(axis))) {
+            set_error(err, errcap, "line %d: \"trigger\" needs string \"axis\"", lineno);
+            return false;
+        }
+        if (strcmp(axis, "LT") == 0 || strcmp(axis, "lt") == 0 || strcmp(axis, "left") == 0) {
+            ev->right = false;
+        } else if (strcmp(axis, "RT") == 0 || strcmp(axis, "rt") == 0 ||
+                   strcmp(axis, "right") == 0) {
+            ev->right = true;
+        } else {
+            set_error(err, errcap, "line %d: unknown trigger axis \"%s\" (use LT or RT)", lineno,
+                      axis);
+            return false;
+        }
+        double value = 0.0;
+        if (!get_number(line, "value", &value) || value < 0.0 || value > 255.0) {
+            set_error(err, errcap, "line %d: trigger needs numeric \"value\" in 0..255", lineno);
+            return false;
+        }
+        ev->type = VPAD_EVENT_TRIGGER;
+        ev->trigger = (uint8_t)(value + 0.5);
+    } else if (strcmp(op, "stick") == 0) {
+        char stick[16];
+        if (!get_string(line, "stick", stick, sizeof(stick))) {
+            set_error(err, errcap, "line %d: \"stick\" needs string \"stick\"", lineno);
+            return false;
+        }
+        if (strcmp(stick, "left") == 0 || strcmp(stick, "L") == 0) {
+            ev->right = false;
+        } else if (strcmp(stick, "right") == 0 || strcmp(stick, "R") == 0) {
+            ev->right = true;
+        } else {
+            set_error(err, errcap, "line %d: unknown stick \"%s\" (use left or right)", lineno,
+                      stick);
+            return false;
+        }
+        if (!get_number(line, "x", &ev->x) || !get_number(line, "y", &ev->y)) {
+            set_error(err, errcap, "line %d: stick needs numeric \"x\" and \"y\"", lineno);
+            return false;
+        }
+        if (ev->x < -1.0 || ev->x > 1.0 || ev->y < -1.0 || ev->y > 1.0) {
+            set_error(err, errcap, "line %d: stick x/y must be in -1.0..1.0", lineno);
+            return false;
+        }
+        ev->type = VPAD_EVENT_STICK;
+    } else {
+        set_error(err, errcap, "line %d: unknown op \"%s\"", lineno, op);
+        return false;
+    }
+    return true;
+}
+
+bool vpad_scenario_load(const char *path, vpad_scenario_t *out, char *err, size_t errcap) {
+    if (!path || !out) {
+        set_error(err, errcap, "invalid argument");
+        return false;
+    }
+    memset(out, 0, sizeof(*out));
+    FILE *fp = fopen(path, "r");
+    if (!fp) {
+        set_error(err, errcap, "cannot open %s: %s", path, strerror(errno));
+        return false;
+    }
+
+    char line[VPAD_LINE_MAX];
+    int lineno = 0;
+    double last_time = -1.0;
+    while (fgets(line, sizeof(line), fp)) {
+        ++lineno;
+        char *p = line;
+        while (*p && isspace((unsigned char)*p)) ++p;
+        if (*p == '\0' || *p == '#') continue;
+
+        vpad_event_t ev;
+        if (!parse_line(p, lineno, &ev, err, errcap)) {
+            fclose(fp);
+            vpad_scenario_free(out);
+            return false;
+        }
+        if (ev.time_s < last_time) {
+            set_error(err, errcap, "line %d: timestamp %.6f goes backwards (previous %.6f)",
+                      lineno, ev.time_s, last_time);
+            fclose(fp);
+            vpad_scenario_free(out);
+            return false;
+        }
+        last_time = ev.time_s;
+        if (!vpad_scenario_push(out, &ev)) {
+            set_error(err, errcap, "line %d: out of memory", lineno);
+            fclose(fp);
+            vpad_scenario_free(out);
+            return false;
+        }
+    }
+    fclose(fp);
+    return true;
+}
+
+void vpad_scenario_apply(const vpad_event_t *event, vpad_device_t *device, bool *emit_update) {
+    bool emit = false;
+    if (!event || !device) {
+        if (emit_update) *emit_update = false;
+        return;
+    }
+
+    switch (event->type) {
+        case VPAD_EVENT_CONNECT:
+            device->index = event->index;
+            vpad_device_connect(device, true);
+            break;
+        case VPAD_EVENT_DISCONNECT:
+            vpad_device_connect(device, false);
+            break;
+        case VPAD_EVENT_PRESS:
+            if (device->connected) vpad_device_set_button(device, event->button, true);
+            emit = true;
+            break;
+        case VPAD_EVENT_RELEASE:
+            if (device->connected) vpad_device_set_button(device, event->button, false);
+            emit = true;
+            break;
+        case VPAD_EVENT_BUTTON:
+            if (device->connected) vpad_device_set_button(device, event->button, event->pressed);
+            emit = true;
+            break;
+        case VPAD_EVENT_TRIGGER:
+            if (device->connected) vpad_device_set_trigger(device, event->right, event->trigger);
+            emit = true;
+            break;
+        case VPAD_EVENT_STICK:
+            if (device->connected) vpad_device_set_stick(device, event->right, event->x, event->y);
+            emit = true;
+            break;
+        case VPAD_EVENT_NEUTRAL:
+            if (device->connected) vpad_device_neutral(device);
+            emit = true;
+            break;
+    }
+    if (emit_update) *emit_update = emit;
+}
