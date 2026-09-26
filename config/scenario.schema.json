@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/vpad/scenario.schema.json",
+  "title": "vpad JSONL scenario line",
+  "description": "Each non-empty, non-comment line of a .jsonl scenario is one flat object. Timestamps must be non-negative and non-decreasing across lines.",
+  "type": "object",
+  "required": ["t", "op"],
+  "properties": {
+    "t": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Event time in seconds from the start of playback."
+    },
+    "op": {
+      "type": "string",
+      "enum": ["connect", "disconnect", "press", "release", "button", "trigger", "stick", "neutral"]
+    },
+    "index": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 3,
+      "description": "Controller slot for connect/disconnect (default 0)."
+    },
+    "button": {
+      "type": "string",
+      "description": "Button name for press/release/button. Case-insensitive; aliases include A/B/X/Y, LB/RB/L1/R1, Back/Select/View, Start/Menu, Guide/Home, L3/R3, Up/Down/Left/Right/DPAD_*."
+    },
+    "pressed": {
+      "type": "boolean",
+      "description": "Required for op=button."
+    },
+    "axis": {
+      "type": "string",
+      "enum": ["LT", "RT", "left", "right", "lt", "rt"],
+      "description": "Trigger axis for op=trigger."
+    },
+    "value": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 255,
+      "description": "Trigger value for op=trigger."
+    },
+    "stick": {
+      "type": "string",
+      "enum": ["left", "right", "L", "R"],
+      "description": "Stick for op=stick."
+    },
+    "x": {
+      "type": "number",
+      "minimum": -1.0,
+      "maximum": 1.0
+    },
+    "y": {
+      "type": "number",
+      "minimum": -1.0,
+      "maximum": 1.0
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"op": {"const": "press"}}},
+      "then": {"required": ["button"]}
+    },
+    {
+      "if": {"properties": {"op": {"const": "release"}}},
+      "then": {"required": ["button"]}
+    },
+    {
+      "if": {"properties": {"op": {"const": "button"}}},
+      "then": {"required": ["button", "pressed"]}
+    },
+    {
+      "if": {"properties": {"op": {"const": "trigger"}}},
+      "then": {"required": ["axis", "value"]}
+    },
+    {
+      "if": {"properties": {"op": {"const": "stick"}}},
+      "then": {"required": ["stick", "x", "y"]}
+    }
+  ],
+  "additionalProperties": false
+}
