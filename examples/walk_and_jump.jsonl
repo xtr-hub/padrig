@@ -1,0 +1,10 @@
+# Walk right, jump, look up-left, release everything.
+{"t":0.00,"op":"connect","index":0}
+{"t":0.05,"op":"stick","stick":"left","x":1.0,"y":0.0}
+{"t":0.20,"op":"press","button":"A"}
+{"t":0.32,"op":"release","button":"A"}
+{"t":0.45,"op":"trigger","axis":"RT","value":180}
+{"t":0.60,"op":"stick","stick":"left","x":0.0,"y":0.0}
+{"t":0.65,"op":"stick","stick":"right","x":-0.8,"y":0.6}
+{"t":0.80,"op":"neutral"}
+{"t":0.90,"op":"disconnect","index":0}

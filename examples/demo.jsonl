@@ -1,0 +1,11 @@
+# Demo: buttons, triggers, sticks, neutral and disconnect.
+{"t":0.00,"op":"connect","index":0}
+{"t":0.05,"op":"neutral"}
+{"t":0.15,"op":"press","button":"A"}
+{"t":0.30,"op":"release","button":"A"}
+{"t":0.40,"op":"press","button":"B"}
+{"t":0.55,"op":"release","button":"B"}
+{"t":0.65,"op":"trigger","axis":"LT","value":128}
+{"t":0.75,"op":"stick","stick":"left","x":0.75,"y":-0.25}
+{"t":0.90,"op":"neutral"}
+{"t":1.00,"op":"disconnect","index":0}

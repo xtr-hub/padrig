@@ -1,0 +1,6 @@
+# Example: press A, wait, release A, disconnect.
+{"t":0.000,"op":"connect","index":0}
+{"t":0.050,"op":"neutral"}
+{"t":0.150,"op":"press","button":"A"}
+{"t":0.300,"op":"release","button":"A"}
+{"t":0.450,"op":"disconnect","index":0}
