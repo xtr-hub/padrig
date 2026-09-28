@@ -1,0 +1,115 @@
+/* backend_inject.c — wire JSON lines to a UNIX domain stream socket.
+ *
+ * Intended for local scenario injection into a test harness or an injected
+ * process listening on an AF_UNIX SOCK_STREAM socket. One JSON object per line,
+ * identical bytes to the jsonl backend. Fails closed with an actionable error. */
+#define _POSIX_C_SOURCE 200809L
+#include "vpad/backend.h"
+
+#include <errno.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+typedef struct {
+    int fd;
+} inject_ctx_t;
+
+static int inject_write(void *vctx, double time_s, const vpad_device_t *device, int kind) {
+    inject_ctx_t *ctx = (inject_ctx_t *)vctx;
+    char buf[512];
+    int n;
+    (void)time_s;
+    if (!ctx || ctx->fd < 0 || !device) return -1;
+    if (kind == 0) n = vpad_device_format_gpd_connect(device, buf, sizeof(buf) - 1);
+    else if (kind == 1) n = vpad_device_format_gpd_disconnect(device, buf, sizeof(buf) - 1);
+    else n = vpad_device_format_gpd_update(device, buf, sizeof(buf) - 1);
+    if (n < 0) {
+        fprintf(stderr, "inject: JSON formatting overflow\n");
+        return -1;
+    }
+    buf[n++] = '\n';
+    size_t off = 0;
+    while (off < (size_t)n) {
+        ssize_t w = write(ctx->fd, buf + off, (size_t)n - off);
+        if (w < 0) {
+            if (errno == EINTR) continue;
+            fprintf(stderr, "inject: write failed: %s\n", strerror(errno));
+            return -1;
+        }
+        if (w == 0) {
+            fprintf(stderr, "inject: peer closed connection\n");
+            return -1;
+        }
+        off += (size_t)w;
+    }
+    return 0;
+}
+
+static int inject_connect(void *vctx, double time_s, const vpad_device_t *device) {
+    return inject_write(vctx, time_s, device, 0);
+}
+static int inject_disconnect(void *vctx, double time_s, const vpad_device_t *device) {
+    return inject_write(vctx, time_s, device, 1);
+}
+static int inject_update(void *vctx, double time_s, const vpad_device_t *device) {
+    return inject_write(vctx, time_s, device, 2);
+}
+static void inject_close(void *vctx) {
+    inject_ctx_t *ctx = (inject_ctx_t *)vctx;
+    if (!ctx) return;
+    if (ctx->fd >= 0) close(ctx->fd);
+    free(ctx);
+}
+
+static const vpad_backend_ops_t kInjectOps = {
+    inject_connect, inject_disconnect, inject_update, inject_close
+};
+
+vpad_backend_t *vpad_backend_inject_open(const char *target, char *err, size_t errcap) {
+    if (!target || !*target) {
+        if (err && errcap) snprintf(err, errcap, "inject: missing UNIX socket path");
+        return NULL;
+    }
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof(addr));
+    if (strlen(target) >= sizeof(addr.sun_path)) {
+        if (err && errcap) snprintf(err, errcap, "inject: socket path too long (max %zu bytes)",
+                                    sizeof(addr.sun_path) - 1);
+        return NULL;
+    }
+    addr.sun_family = AF_UNIX;
+    snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", target);
+
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) {
+        if (err && errcap) snprintf(err, errcap, "inject: socket() failed: %s", strerror(errno));
+        return NULL;
+    }
+    if (connect(fd, (struct sockaddr *)&addr, (socklen_t)sizeof(addr)) != 0) {
+        int saved = errno;
+        close(fd);
+        if (err && errcap)
+            snprintf(err, errcap, "inject: cannot connect to UNIX socket \"%s\": %s",
+                     target, strerror(saved));
+        return NULL;
+    }
+    inject_ctx_t *ctx = (inject_ctx_t *)calloc(1, sizeof(*ctx));
+    if (!ctx) {
+        close(fd);
+        if (err && errcap) snprintf(err, errcap, "inject: out of memory");
+        return NULL;
+    }
+    ctx->fd = fd;
+    vpad_backend_t *b = vpad_backend_new(&kInjectOps, ctx);
+    if (!b) {
+        close(fd);
+        free(ctx);
+        if (err && errcap) snprintf(err, errcap, "inject: out of memory");
+    }
+    return b;
+}
