@@ -1,4 +1,6 @@
-#include "backend_internal.h"
+/* backend_dump.c — human-readable trace backend (stdout or file). */
+#define _POSIX_C_SOURCE 200809L
+#include "vpad/backend.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -6,92 +8,90 @@
 #include <string.h>
 
 typedef struct {
-    FILE *out;
-    bool owns_file;
-    vpad_state_t last;
-    bool have_last;
+    FILE *fp;
+    int owns;
+    unsigned updates;
+    unsigned edges;
+    uint16_t prev_buttons;
 } dump_ctx_t;
 
-static void append_button_changes(char *buf, size_t cap, uint16_t before, uint16_t after) {
-    size_t used = 0;
-    buf[0] = '\0';
-    for (int i = 0; i < VPAD_BUTTON_COUNT; ++i) {
-        vpad_button_t button = (vpad_button_t)i;
-        uint16_t bit = vpad_button_bit(button);
-        bool was = (before & bit) != 0;
-        bool now = (after & bit) != 0;
-        if (was == now) continue;
-        int n = snprintf(buf + used, cap > used ? cap - used : 0, "%s%s%c",
-                         used ? "," : "", vpad_button_name(button), now ? '+' : '-');
-        if (n < 0 || (size_t)n >= (cap > used ? cap - used : 0)) break;
-        used += (size_t)n;
+static unsigned popcount16(uint16_t v) {
+    unsigned n = 0;
+    while (v) {
+        n += (unsigned)(v & 1U);
+        v = (uint16_t)(v >> 1);
     }
+    return n;
 }
 
-static int dump_connect(void *ctx, double time_s, const vpad_device_t *device) {
-    dump_ctx_t *d = ctx;
-    fprintf(d->out, "[%7.3fs] connect    index=%d\n", time_s, device->index);
-    memset(&d->last, 0, sizeof(d->last));
-    d->have_last = true;
-    return 0;
+static int dump_connect(void *vctx, double time_s, const vpad_device_t *device) {
+    dump_ctx_t *ctx = (dump_ctx_t *)vctx;
+    if (!ctx || !ctx->fp || !device) return -1;
+    ctx->updates = 0;
+    ctx->edges = 0;
+    ctx->prev_buttons = 0;
+    fprintf(ctx->fp, "[%7.3fs] connect index=%d\n", time_s, device->index);
+    return fflush(ctx->fp) == 0 ? 0 : -1;
 }
 
-static int dump_update(void *ctx, double time_s, const vpad_device_t *device) {
-    dump_ctx_t *d = ctx;
+static int dump_update(void *vctx, double time_s, const vpad_device_t *device) {
+    dump_ctx_t *ctx = (dump_ctx_t *)vctx;
+    if (!ctx || !ctx->fp || !device) return -1;
     const vpad_state_t *s = &device->state;
-    char changes[256];
-    changes[0] = '\0';
-    if (d->have_last) append_button_changes(changes, sizeof(changes), d->last.buttons, s->buttons);
-    fprintf(d->out,
-            "[%7.3fs] update     index=%d buttons=0x%04x lt=%u rt=%u l=(%d,%d) r=(%d,%d)",
+    ctx->updates++;
+    ctx->edges += popcount16((uint16_t)(ctx->prev_buttons ^ s->buttons));
+    ctx->prev_buttons = s->buttons;
+    fprintf(ctx->fp,
+            "[%7.3fs] update  index=%d buttons=0x%04x lt=%u rt=%u l=(%d,%d) r=(%d,%d)\n",
             time_s, device->index, (unsigned)s->buttons, (unsigned)s->left_trigger,
-            (unsigned)s->right_trigger, (int)s->left_x, (int)s->left_y, (int)s->right_x,
-            (int)s->right_y);
-    if (changes[0]) fprintf(d->out, " changed=%s", changes);
-    fputc('\n', d->out);
-    d->last = *s;
-    d->have_last = true;
-    return 0;
+            (unsigned)s->right_trigger, (int)s->left_x, (int)s->left_y,
+            (int)s->right_x, (int)s->right_y);
+    return fflush(ctx->fp) == 0 ? 0 : -1;
 }
 
-static int dump_disconnect(void *ctx, double time_s, const vpad_device_t *device) {
-    dump_ctx_t *d = ctx;
-    fprintf(d->out, "[%7.3fs] disconnect index=%d\n", time_s, device->index);
-    memset(&d->last, 0, sizeof(d->last));
-    d->have_last = false;
-    return 0;
+static int dump_disconnect(void *vctx, double time_s, const vpad_device_t *device) {
+    dump_ctx_t *ctx = (dump_ctx_t *)vctx;
+    if (!ctx || !ctx->fp || !device) return -1;
+    fprintf(ctx->fp, "[%7.3fs] disconnect index=%d (%u updates, %u button edges)\n",
+            time_s, device->index, ctx->updates, ctx->edges);
+    return fflush(ctx->fp) == 0 ? 0 : -1;
 }
 
-static void dump_close(void *ctx) {
-    dump_ctx_t *d = ctx;
-    if (!d) return;
-    if (d->owns_file && d->out) fclose(d->out);
-    free(d);
+static void dump_close(void *vctx) {
+    dump_ctx_t *ctx = (dump_ctx_t *)vctx;
+    if (!ctx) return;
+    if (ctx->fp && ctx->owns) fclose(ctx->fp);
+    free(ctx);
 }
+
+static const vpad_backend_ops_t kDumpOps = {
+    dump_connect, dump_disconnect, dump_update, dump_close
+};
 
 vpad_backend_t *vpad_backend_dump_open(const char *path, char *err, size_t errcap) {
-    dump_ctx_t *ctx = calloc(1, sizeof(*ctx));
+    dump_ctx_t *ctx = (dump_ctx_t *)calloc(1, sizeof(*ctx));
     if (!ctx) {
-        if (err && errcap) snprintf(err, errcap, "out of memory");
+        if (err && errcap) snprintf(err, errcap, "dump: out of memory");
         return NULL;
     }
-    if (!path || strcmp(path, "-") == 0) {
-        ctx->out = stdout;
-        ctx->owns_file = false;
+    if (!path || !*path || strcmp(path, "-") == 0) {
+        ctx->fp = stdout;
+        ctx->owns = 0;
     } else {
-        ctx->out = fopen(path, "w");
-        if (!ctx->out) {
-            if (err && errcap) snprintf(err, errcap, "cannot open %s: %s", path, strerror(errno));
+        ctx->fp = fopen(path, "w");
+        if (!ctx->fp) {
+            if (err && errcap)
+                snprintf(err, errcap, "dump: cannot open \"%s\": %s", path, strerror(errno));
             free(ctx);
             return NULL;
         }
-        ctx->owns_file = true;
+        ctx->owns = 1;
     }
-    static const vpad_backend_ops_t ops = {dump_connect, dump_disconnect, dump_update, dump_close};
-    vpad_backend_t *backend = vpad_backend_new(&ops, ctx);
-    if (!backend) {
-        dump_close(ctx);
-        if (err && errcap) snprintf(err, errcap, "out of memory");
+    vpad_backend_t *b = vpad_backend_new(&kDumpOps, ctx);
+    if (!b) {
+        if (ctx->owns) fclose(ctx->fp);
+        free(ctx);
+        if (err && errcap) snprintf(err, errcap, "dump: out of memory");
     }
-    return backend;
+    return b;
 }
