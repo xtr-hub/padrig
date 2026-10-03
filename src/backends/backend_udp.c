@@ -1,116 +1,143 @@
-#include "backend_internal.h"
+/* backend_udp.c — wire JSON datagrams to host:port over UDP. */
+#define _POSIX_C_SOURCE 200809L
+#include "vpad/backend.h"
 
-#include <arpa/inet.h>
 #include <errno.h>
 #include <netdb.h>
-#include <netinet/in.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/types.h>
 #include <unistd.h>
 
 typedef struct {
     int fd;
-    struct sockaddr_in addr;
-    socklen_t addrlen;
 } udp_ctx_t;
 
-static int udp_send_json(udp_ctx_t *ctx, const char *json) {
-    size_t len = strlen(json);
-    char line[520];
-    if (len + 1 > sizeof(line)) return -1;
-    memcpy(line, json, len);
-    line[len] = '\n';
-    ssize_t sent = sendto(ctx->fd, line, len + 1, 0, (const struct sockaddr *)&ctx->addr,
-                          ctx->addrlen);
-    return sent == (ssize_t)(len + 1) ? 0 : -1;
+static int udp_send(void *vctx, double time_s, const vpad_device_t *device, int kind) {
+    udp_ctx_t *ctx = (udp_ctx_t *)vctx;
+    char buf[512];
+    int n;
+    (void)time_s;
+    if (!ctx || ctx->fd < 0 || !device) return -1;
+    if (kind == 0) n = vpad_device_format_gpd_connect(device, buf, sizeof(buf));
+    else if (kind == 1) n = vpad_device_format_gpd_disconnect(device, buf, sizeof(buf));
+    else n = vpad_device_format_gpd_update(device, buf, sizeof(buf));
+    if (n < 0) {
+        fprintf(stderr, "udp: JSON formatting overflow\n");
+        return -1;
+    }
+    ssize_t sent = send(ctx->fd, buf, (size_t)n, 0);
+    if (sent != (ssize_t)n) {
+        fprintf(stderr, "udp: send failed: %s\n", strerror(errno));
+        return -1;
+    }
+    return 0;
 }
 
 static int udp_connect(void *vctx, double time_s, const vpad_device_t *device) {
-    (void)time_s;
-    udp_ctx_t *ctx = vctx;
-    char buf[512];
-    if (vpad_device_format_gpd_connect(device, buf, sizeof(buf)) < 0) return -1;
-    return udp_send_json(ctx, buf);
+    return udp_send(vctx, time_s, device, 0);
 }
-
-static int udp_update(void *vctx, double time_s, const vpad_device_t *device) {
-    (void)time_s;
-    udp_ctx_t *ctx = vctx;
-    char buf[512];
-    if (vpad_device_format_gpd_update(device, buf, sizeof(buf)) < 0) return -1;
-    return udp_send_json(ctx, buf);
-}
-
 static int udp_disconnect(void *vctx, double time_s, const vpad_device_t *device) {
-    (void)time_s;
-    udp_ctx_t *ctx = vctx;
-    char buf[512];
-    if (vpad_device_format_gpd_disconnect(device, buf, sizeof(buf)) < 0) return -1;
-    return udp_send_json(ctx, buf);
+    return udp_send(vctx, time_s, device, 1);
 }
-
+static int udp_update(void *vctx, double time_s, const vpad_device_t *device) {
+    return udp_send(vctx, time_s, device, 2);
+}
 static void udp_close(void *vctx) {
-    udp_ctx_t *ctx = vctx;
+    udp_ctx_t *ctx = (udp_ctx_t *)vctx;
     if (!ctx) return;
     if (ctx->fd >= 0) close(ctx->fd);
     free(ctx);
 }
 
+static const vpad_backend_ops_t kUdpOps = {
+    udp_connect, udp_disconnect, udp_update, udp_close
+};
+
 vpad_backend_t *vpad_backend_udp_open(const char *target, char *err, size_t errcap) {
     if (!target || !*target) {
-        if (err && errcap) snprintf(err, errcap, "udp backend needs host:port, e.g. udp:127.0.0.1:9876");
+        if (err && errcap) snprintf(err, errcap, "udp: missing host:port");
         return NULL;
     }
-
-    char host[128];
-    char service[16];
-    const char *colon = strrchr(target, ':');
-    if (!colon || colon == target || colon[1] == '\0' || (size_t)(colon - target) >= sizeof(host) ||
-        strlen(colon + 1) >= sizeof(service)) {
-        if (err && errcap) snprintf(err, errcap, "udp target must be host:port (got \"%s\")", target);
-        return NULL;
+    char host[256];
+    char port[32];
+    const char *colon = NULL;
+    size_t hostlen = 0;
+    if (target[0] == '[') {
+        const char *close = strchr(target, ']');
+        if (!close || close[1] != ':') {
+            if (err && errcap) snprintf(err, errcap, "udp: expected [ipv6]:port, got \"%s\"", target);
+            return NULL;
+        }
+        hostlen = (size_t)(close - (target + 1));
+        colon = close + 1;
+        if (hostlen == 0 || hostlen >= sizeof(host) || strlen(colon + 1) == 0 ||
+            strlen(colon + 1) >= sizeof(port)) {
+            if (err && errcap) snprintf(err, errcap, "udp: invalid target \"%s\"", target);
+            return NULL;
+        }
+        memcpy(host, target + 1, hostlen);
+        host[hostlen] = '\0';
+        snprintf(port, sizeof(port), "%s", colon + 1);
+    } else {
+        colon = strrchr(target, ':');
+        if (!colon || colon == target) {
+            if (err && errcap) snprintf(err, errcap, "udp: expected host:port, got \"%s\"", target);
+            return NULL;
+        }
+        hostlen = (size_t)(colon - target);
+        if (hostlen >= sizeof(host) || strlen(colon + 1) == 0 || strlen(colon + 1) >= sizeof(port)) {
+            if (err && errcap) snprintf(err, errcap, "udp: invalid target \"%s\"", target);
+            return NULL;
+        }
+        memcpy(host, target, hostlen);
+        host[hostlen] = '\0';
+        snprintf(port, sizeof(port), "%s", colon + 1);
     }
-    memcpy(host, target, (size_t)(colon - target));
-    host[colon - target] = '\0';
-    snprintf(service, sizeof(service), "%s", colon + 1);
 
     struct addrinfo hints;
     memset(&hints, 0, sizeof(hints));
-    hints.ai_family = AF_INET;
+    hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_DGRAM;
+    hints.ai_protocol = IPPROTO_UDP;
+    hints.ai_flags = AI_NUMERICSERV;
     struct addrinfo *res = NULL;
-    int gai = getaddrinfo(host, service, &hints, &res);
-    if (gai != 0 || !res) {
-        if (err && errcap) snprintf(err, errcap, "cannot resolve udp target %s:%s: %s", host, service,
-                                    gai_strerror(gai));
-        if (res) freeaddrinfo(res);
+    int gai = getaddrinfo(host, port, &hints, &res);
+    if (gai != 0) {
+        if (err && errcap) snprintf(err, errcap, "udp: cannot resolve \"%s:%s\": %s",
+                                    host, port, gai_strerror(gai));
         return NULL;
     }
-
-    udp_ctx_t *ctx = calloc(1, sizeof(*ctx));
-    if (!ctx) {
-        freeaddrinfo(res);
-        if (err && errcap) snprintf(err, errcap, "out of memory");
-        return NULL;
+    int fd = -1;
+    int saved_errno = 0;
+    for (struct addrinfo *ai = res; ai; ai = ai->ai_next) {
+        fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+        if (fd < 0) { saved_errno = errno; continue; }
+        if (connect(fd, ai->ai_addr, ai->ai_addrlen) == 0) break;
+        saved_errno = errno;
+        close(fd);
+        fd = -1;
     }
-    ctx->fd = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
-    if (ctx->fd < 0) {
-        if (err && errcap) snprintf(err, errcap, "socket: %s", strerror(errno));
-        free(ctx);
-        freeaddrinfo(res);
-        return NULL;
-    }
-    memcpy(&ctx->addr, res->ai_addr, sizeof(ctx->addr));
-    ctx->addrlen = (socklen_t)res->ai_addrlen;
     freeaddrinfo(res);
-
-    static const vpad_backend_ops_t ops = {udp_connect, udp_disconnect, udp_update, udp_close};
-    vpad_backend_t *backend = vpad_backend_new(&ops, ctx);
-    if (!backend) {
-        udp_close(ctx);
-        if (err && errcap) snprintf(err, errcap, "out of memory");
+    if (fd < 0) {
+        if (err && errcap) snprintf(err, errcap, "udp: cannot connect \"%s:%s\": %s",
+                                    host, port, strerror(saved_errno));
+        return NULL;
     }
-    return backend;
+    udp_ctx_t *ctx = (udp_ctx_t *)calloc(1, sizeof(*ctx));
+    if (!ctx) {
+        close(fd);
+        if (err && errcap) snprintf(err, errcap, "udp: out of memory");
+        return NULL;
+    }
+    ctx->fd = fd;
+    vpad_backend_t *b = vpad_backend_new(&kUdpOps, ctx);
+    if (!b) {
+        close(fd);
+        free(ctx);
+        if (err && errcap) snprintf(err, errcap, "udp: out of memory");
+    }
+    return b;
 }
