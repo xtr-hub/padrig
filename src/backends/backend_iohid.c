@@ -1,34 +1,42 @@
-#include "backend_internal.h"
+/* backend_iohid.c — experimental macOS virtual HID gamepad (IOHIDUserDevice).
+ *
+ * This backend fails closed with a clear diagnostic when the OS denies
+ * virtual HID creation (TCC / Input Monitoring / missing entitlement).
+ * It never attempts to bypass TCC, AMFI or SIP. On non-Apple platforms it
+ * compiles to an "unavailable" stub. */
+#define _POSIX_C_SOURCE 200809L
+#include "vpad/backend.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#if defined(VPAD_WITH_IOHID) && VPAD_WITH_IOHID
+#if defined(__APPLE__)
+
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
-#include <IOKit/hid/IOHIDKeys.h>
-#include <IOKit/hidsystem/IOHIDUserDevice.h>
-#include <mach/mach_time.h>
+#include <IOKit/hid/IOHIDDevice.h>
 
-/*
- * Minimal 8-byte input report:
- *   byte 0..1 : 16 buttons (little-endian bitfield)
- *   byte 2    : left stick X  (0..255, 128 = center)
- *   byte 3    : left stick Y  (0..255, 128 = center)
- *   byte 4    : right stick X (0..255, 128 = center)
- *   byte 5    : right stick Y (0..255, 128 = center)
- *   byte 6    : left trigger (0..255)
- *   byte 7    : right trigger (0..255)
- */
+#if defined(__has_include)
+#  if __has_include(<IOKit/hid/IOHIDUserDevice.h>)
+#    include <IOKit/hid/IOHIDUserDevice.h>
+#    define VPAD_HAS_IOHIDUSERDEVICE_HEADER 1
+#  endif
+#endif
+#ifndef VPAD_HAS_IOHIDUSERDEVICE_HEADER
+typedef struct __IOHIDUserDevice *IOHIDUserDeviceRef;
+extern IOHIDUserDeviceRef IOHIDUserDeviceCreate(CFAllocatorRef allocator,
+                                                CFDictionaryRef properties);
+#endif
+
+/* Report: 16 buttons (2 bytes) + 6 x 8-bit absolute axes (6 bytes) = 8 bytes. */
 static const uint8_t kReportDescriptor[] = {
     0x05, 0x01,        /* Usage Page (Generic Desktop) */
     0x09, 0x05,        /* Usage (Game Pad) */
     0xA1, 0x01,        /* Collection (Application) */
-    0x85, 0x01,        /*   Report ID (1) */
     0x05, 0x09,        /*   Usage Page (Button) */
-    0x19, 0x01,        /*   Usage Minimum (Button 1) */
-    0x29, 0x10,        /*   Usage Maximum (Button 16) */
+    0x19, 0x01,        /*   Usage Minimum (1) */
+    0x29, 0x10,        /*   Usage Maximum (16) */
     0x15, 0x00,        /*   Logical Minimum (0) */
     0x25, 0x01,        /*   Logical Maximum (1) */
     0x75, 0x01,        /*   Report Size (1) */
@@ -37,9 +45,9 @@ static const uint8_t kReportDescriptor[] = {
     0x05, 0x01,        /*   Usage Page (Generic Desktop) */
     0x09, 0x30,        /*   Usage (X) */
     0x09, 0x31,        /*   Usage (Y) */
+    0x09, 0x32,        /*   Usage (Z) */
     0x09, 0x33,        /*   Usage (Rx) */
     0x09, 0x34,        /*   Usage (Ry) */
-    0x09, 0x32,        /*   Usage (Z) */
     0x09, 0x35,        /*   Usage (Rz) */
     0x15, 0x00,        /*   Logical Minimum (0) */
     0x26, 0xFF, 0x00,  /*   Logical Maximum (255) */
@@ -51,130 +59,143 @@ static const uint8_t kReportDescriptor[] = {
 
 typedef struct {
     IOHIDUserDeviceRef device;
+    int failed;
 } iohid_ctx_t;
 
-static CFNumberRef make_int(int value) {
-    return CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &value);
+static uint8_t axis8(int16_t v) {
+    /* map -32768..32767 into 0..255 */
+    int32_t shifted = (int32_t)v + 32768;
+    if (shifted < 0) shifted = 0;
+    if (shifted > 65535) shifted = 65535;
+    return (uint8_t)(shifted >> 8);
 }
 
-static void set_int(CFMutableDictionaryRef dict, CFStringRef key, int value) {
-    CFNumberRef number = make_int(value);
-    if (!number) return;
-    CFDictionarySetValue(dict, key, number);
-    CFRelease(number);
-}
-
-static int hid_axis_to_u8(int16_t value) {
-    int v = ((int)value + 32768) * 255 / 65535;
-    if (v < 0) v = 0;
-    if (v > 255) v = 255;
-    return v;
-}
-
-static void fill_report(const vpad_device_t *device, uint8_t report[8]) {
-    memset(report, 0, 8);
-    report[0] = (uint8_t)(device->state.buttons & 0xFFu);
-    report[1] = (uint8_t)((device->state.buttons >> 8) & 0xFFu);
-    report[2] = (uint8_t)hid_axis_to_u8(device->state.left_x);
-    report[3] = (uint8_t)hid_axis_to_u8(device->state.left_y);
-    report[4] = (uint8_t)hid_axis_to_u8(device->state.right_x);
-    report[5] = (uint8_t)hid_axis_to_u8(device->state.right_y);
-    report[6] = device->state.left_trigger;
-    report[7] = device->state.right_trigger;
-}
-
-static int send_report(iohid_ctx_t *ctx, const vpad_device_t *device) {
-    if (!ctx->device) return -1;
+static int iohid_send_report(iohid_ctx_t *ctx, const vpad_device_t *device) {
+    if (!ctx || !ctx->device) return -1;
     uint8_t report[8];
-    fill_report(device, report);
-    IOReturn rc = IOHIDUserDeviceHandleReportWithTimeStamp(ctx->device, mach_absolute_time(), report,
-                                                            sizeof(report));
-    return rc == kIOReturnSuccess ? 0 : -1;
+    const vpad_state_t *s = &device->state;
+    report[0] = (uint8_t)(s->buttons & 0xffU);
+    report[1] = (uint8_t)((s->buttons >> 8) & 0xffU);
+    report[2] = axis8(s->left_x);
+    report[3] = axis8(s->left_y);
+    report[4] = axis8(s->right_x);
+    report[5] = axis8(s->right_y);
+    report[6] = s->left_trigger;
+    report[7] = s->right_trigger;
+    IOReturn kr = IOHIDDeviceSetReport((IOHIDDeviceRef)ctx->device, kIOHIDReportTypeInput,
+                                       0, report, (CFIndex)sizeof(report));
+    if (kr != kIOReturnSuccess) {
+        fprintf(stderr, "iohid: IOHIDDeviceSetReport failed: 0x%x\n", (unsigned)kr);
+        return -1;
+    }
+    return 0;
 }
 
 static int iohid_connect(void *vctx, double time_s, const vpad_device_t *device) {
     (void)time_s;
-    return send_report(vctx, device);
+    return iohid_send_report((iohid_ctx_t *)vctx, device);
 }
 
 static int iohid_update(void *vctx, double time_s, const vpad_device_t *device) {
     (void)time_s;
-    return send_report(vctx, device);
+    return iohid_send_report((iohid_ctx_t *)vctx, device);
 }
 
 static int iohid_disconnect(void *vctx, double time_s, const vpad_device_t *device) {
     (void)time_s;
+    iohid_ctx_t *ctx = (iohid_ctx_t *)vctx;
+    if (!ctx || !ctx->device || !device) return 0;
     vpad_device_t neutral = *device;
-    vpad_device_connect(&neutral, false);
-    neutral.connected = true;
     vpad_device_neutral(&neutral);
-    (void)send_report(vctx, &neutral);
-    return 0;
+    return iohid_send_report(ctx, &neutral);
 }
 
 static void iohid_close(void *vctx) {
-    iohid_ctx_t *ctx = vctx;
+    iohid_ctx_t *ctx = (iohid_ctx_t *)vctx;
     if (!ctx) return;
     if (ctx->device) CFRelease(ctx->device);
     free(ctx);
 }
 
+static const vpad_backend_ops_t kIohidOps = {
+    iohid_connect, iohid_disconnect, iohid_update, iohid_close
+};
+
 vpad_backend_t *vpad_backend_iohid_open(const vpad_device_t *initial, char *err, size_t errcap) {
     (void)initial;
-    CFMutableDictionaryRef props = CFDictionaryCreateMutable(
-        kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CFMutableDictionaryRef props = CFDictionaryCreateMutable(kCFAllocatorDefault, 0,
+                                &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     if (!props) {
-        if (err && errcap) snprintf(err, errcap, "cannot allocate IOHID properties");
+        if (err && errcap) snprintf(err, errcap, "iohid: cannot allocate properties dictionary");
         return NULL;
     }
-
-    CFDataRef descriptor = CFDataCreate(kCFAllocatorDefault, kReportDescriptor,
-                                        (CFIndex)sizeof(kReportDescriptor));
-    if (descriptor) {
-        CFDictionarySetValue(props, CFSTR(kIOHIDReportDescriptorKey), descriptor);
-        CFRelease(descriptor);
+    CFDataRef desc = CFDataCreate(kCFAllocatorDefault, kReportDescriptor,
+                                  (CFIndex)sizeof(kReportDescriptor));
+    int page = 0x01, usage = 0x05, vid = 0x1234, pid = 0x5678, ver = 0x0100;
+    CFNumberRef n_page = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &page);
+    CFNumberRef n_usage = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &usage);
+    CFNumberRef n_vid = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &vid);
+    CFNumberRef n_pid = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &pid);
+    CFNumberRef n_ver = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &ver);
+    CFStringRef s_prod = CFSTR("vpad virtual gamepad");
+    CFStringRef s_trans = CFSTR("Virtual");
+    if (!desc || !n_page || !n_usage || !n_vid || !n_pid || !n_ver) {
+        if (desc) CFRelease(desc);
+        if (n_page) CFRelease(n_page);
+        if (n_usage) CFRelease(n_usage);
+        if (n_vid) CFRelease(n_vid);
+        if (n_pid) CFRelease(n_pid);
+        if (n_ver) CFRelease(n_ver);
+        CFRelease(props);
+        if (err && errcap) snprintf(err, errcap, "iohid: out of memory building properties");
+        return NULL;
     }
-    set_int(props, CFSTR(kIOHIDVendorIDKey), 0x045E);   /* Microsoft */
-    set_int(props, CFSTR(kIOHIDProductIDKey), 0x028E);   /* Xbox 360 Controller */
-    set_int(props, CFSTR(kIOHIDVersionNumberKey), 0x0114);
-    set_int(props, CFSTR(kIOHIDPrimaryUsagePageKey), 0x01);
-    set_int(props, CFSTR(kIOHIDPrimaryUsageKey), 0x05);
-    CFStringRef product = CFSTR("vpad Virtual Gamepad");
-    CFDictionarySetValue(props, CFSTR(kIOHIDProductKey), product);
+    CFDictionarySetValue(props, CFSTR("ReportDescriptor"), desc);
+    CFDictionarySetValue(props, CFSTR("PrimaryUsagePage"), n_page);
+    CFDictionarySetValue(props, CFSTR("PrimaryUsage"), n_usage);
+    CFDictionarySetValue(props, CFSTR("VendorID"), n_vid);
+    CFDictionarySetValue(props, CFSTR("ProductID"), n_pid);
+    CFDictionarySetValue(props, CFSTR("VersionNumber"), n_ver);
+    CFDictionarySetValue(props, CFSTR("Product"), s_prod);
+    CFDictionarySetValue(props, CFSTR("Transport"), s_trans);
+    CFRelease(desc);
+    CFRelease(n_page);
+    CFRelease(n_usage);
+    CFRelease(n_vid);
+    CFRelease(n_pid);
+    CFRelease(n_ver);
 
-    IOHIDUserDeviceRef device = IOHIDUserDeviceCreateWithProperties(kCFAllocatorDefault, props, 0);
+    IOHIDUserDeviceRef dev = IOHIDUserDeviceCreate(kCFAllocatorDefault, props);
     CFRelease(props);
-    if (!device) {
-        if (err && errcap) {
+    if (!dev) {
+        if (err && errcap)
             snprintf(err, errcap,
-                     "IOHIDUserDeviceCreateWithProperties failed (requires the "
-                     "com.apple.developer.hid.virtual.device entitlement and Input Monitoring; "
-                     "try --backend dump instead)");
-        }
+                     "iohid: IOHIDUserDeviceCreate failed (virtual HID requires Input Monitoring "
+                     "permission / HID entitlement; see docs/backends.md)");
         return NULL;
     }
-
-    iohid_ctx_t *ctx = calloc(1, sizeof(*ctx));
+    iohid_ctx_t *ctx = (iohid_ctx_t *)calloc(1, sizeof(*ctx));
     if (!ctx) {
-        CFRelease(device);
-        if (err && errcap) snprintf(err, errcap, "out of memory");
+        CFRelease(dev);
+        if (err && errcap) snprintf(err, errcap, "iohid: out of memory");
         return NULL;
     }
-    ctx->device = device;
-    static const vpad_backend_ops_t ops = {iohid_connect, iohid_disconnect, iohid_update, iohid_close};
-    vpad_backend_t *backend = vpad_backend_new(&ops, ctx);
-    if (!backend) {
-        iohid_close(ctx);
-        if (err && errcap) snprintf(err, errcap, "out of memory");
+    ctx->device = dev;
+    vpad_backend_t *b = vpad_backend_new(&kIohidOps, ctx);
+    if (!b) {
+        CFRelease(dev);
+        free(ctx);
+        if (err && errcap) snprintf(err, errcap, "iohid: out of memory");
     }
-    return backend;
+    return b;
 }
 
-#else /* !VPAD_WITH_IOHID */
+#else /* !__APPLE__ */
 
 vpad_backend_t *vpad_backend_iohid_open(const vpad_device_t *initial, char *err, size_t errcap) {
     (void)initial;
-    if (err && errcap) snprintf(err, errcap, "iohid backend is only available on macOS builds");
+    if (err && errcap)
+        snprintf(err, errcap, "iohid: backend requires macOS IOKit (unavailable on this platform)");
     return NULL;
 }
 
