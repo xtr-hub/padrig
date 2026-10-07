@@ -1,188 +1,388 @@
+/* test_vpad.c — dependency-free unit tests for vpad core, scenario parser and backends. */
+#define _POSIX_C_SOURCE 200809L
 #include "vpad/backend.h"
 #include "vpad/gamepad.h"
 #include "vpad/scenario.h"
 
-#include <assert.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
+static int g_failures = 0;
 static int g_checks = 0;
 
-#define CHECK(cond)                                                                                \
-    do {                                                                                           \
-        ++g_checks;                                                                                \
-        if (!(cond)) {                                                                             \
-            fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);                        \
-            exit(1);                                                                               \
-        }                                                                                          \
-    } while (0)
+#define CHECK(cond) do { \
+    g_checks++; \
+    if (!(cond)) { \
+        fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+        g_failures++; \
+    } \
+} while (0)
 
-static void test_buttons_and_names(void) {
-    vpad_button_t b;
-    CHECK(vpad_button_bit(VPAD_BUTTON_A) == 0x1000);
-    CHECK(vpad_button_bit(VPAD_BUTTON_Y) == 0x8000);
-    CHECK(strcmp(vpad_button_name(VPAD_BUTTON_LB), "LB") == 0);
-    CHECK(vpad_button_from_name("a", &b) && b == VPAD_BUTTON_A);
-    CHECK(vpad_button_from_name("Left_Shoulder", &b) && b == VPAD_BUTTON_LB);
-    CHECK(vpad_button_from_name("dpad_up", &b) && b == VPAD_BUTTON_DPAD_UP);
-    CHECK(vpad_button_from_name("Menu", &b) && b == VPAD_BUTTON_START);
-    CHECK(!vpad_button_from_name("not-a-button", &b));
+static void write_all_fd(int fd, const char *s) {
+    size_t n = strlen(s);
+    size_t off = 0;
+    while (off < n) {
+        ssize_t w = write(fd, s + off, n - off);
+        if (w <= 0) break;
+        off += (size_t)w;
+    }
 }
 
-static void test_state_and_json(void) {
+static int make_temp_with(const char *content, char *path, size_t cap) {
+    char tmpl[] = "/tmp/vpad_test_XXXXXX";
+    int fd = mkstemp(tmpl);
+    if (fd < 0) return -1;
+    write_all_fd(fd, content);
+    close(fd);
+    if (strlen(tmpl) + 1 > cap) return -1;
+    memcpy(path, tmpl, strlen(tmpl) + 1);
+    return 0;
+}
+
+static void test_buttons(void) {
+    uint16_t seen = 0;
+    for (int i = 0; i < (int)VPAD_BUTTON_COUNT; i++) {
+        vpad_button_t b = (vpad_button_t)i;
+        uint16_t bit = vpad_button_bit(b);
+        CHECK(bit != 0);
+        CHECK((seen & bit) == 0);
+        seen = (uint16_t)(seen | bit);
+        const char *name = vpad_button_name(b);
+        CHECK(name && name[0]);
+        vpad_button_t out = VPAD_BUTTON_A;
+        CHECK(vpad_button_from_name(name, &out));
+        CHECK(out == b);
+    }
+    CHECK(seen == 0xf7ffU); /* 0x0800 is intentionally unassigned; GUIDE=0x0400 */
+    vpad_button_t out;
+    CHECK(vpad_button_from_name("a", &out) && out == VPAD_BUTTON_A);
+    CHECK(vpad_button_from_name("L1", &out) && out == VPAD_BUTTON_LB);
+    CHECK(vpad_button_from_name("right_stick", &out) && out == VPAD_BUTTON_R3);
+    CHECK(vpad_button_from_name("home", &out) && out == VPAD_BUTTON_GUIDE);
+    CHECK(vpad_button_from_name("dpad_up", &out) && out == VPAD_BUTTON_DPAD_UP);
+    CHECK(vpad_button_from_name("select", &out) && out == VPAD_BUTTON_BACK);
+    CHECK(!vpad_button_from_name("nope", &out));
+    CHECK(!vpad_button_from_name(NULL, &out));
+    CHECK(vpad_button_bit((vpad_button_t)99) == 0);
+    CHECK(strcmp(vpad_button_name((vpad_button_t)99), "UNKNOWN") == 0);
+}
+
+static void test_device_state(void) {
     vpad_device_t dev;
+    vpad_device_init(&dev, 7);
+    CHECK(dev.index == 0); /* out-of-range clamps to 0 */
+    CHECK(!dev.connected);
     vpad_device_init(&dev, 2);
-    CHECK(dev.index == 2 && !dev.connected);
-
+    CHECK(dev.index == 2);
     vpad_device_connect(&dev, true);
+    CHECK(dev.connected);
     CHECK(vpad_device_set_button(&dev, VPAD_BUTTON_A, true));
-    CHECK(vpad_device_set_button(&dev, VPAD_BUTTON_LB, true));
-    CHECK(dev.state.buttons == 0x1100);
-    vpad_device_set_trigger(&dev, false, 64);
-    vpad_device_set_trigger(&dev, true, 255);
-    vpad_device_set_stick(&dev, false, 0.75, -0.25);
-    CHECK(dev.state.left_x == 24575);
-    CHECK(dev.state.left_y == -8192);
-    CHECK(vpad_axis_from_unit(1.0) == 32767);
-    CHECK(vpad_axis_from_unit(-1.0) == -32768);
-    CHECK(vpad_axis_from_unit(9.0) == 32767);
-    CHECK(vpad_axis_from_unit(-9.0) == -32768);
-    CHECK(fabs(vpad_axis_to_unit(-32768) + 1.0) < 1e-9);
-
-    char buf[512];
-    int n = vpad_device_format_gpd_update(&dev, buf, sizeof(buf));
-    CHECK(n > 0);
-    const char *expected =
-        "{\"action\":\"gpd_update\",\"index\":2,\"buttons\":4352,"
-        "\"left_trigger\":64,\"right_trigger\":255,"
-        "\"left_thumb_x\":24575,\"left_thumb_y\":-8192,"
-        "\"right_thumb_x\":0,\"right_thumb_y\":0}";
-    CHECK(strcmp(buf, expected) == 0);
-    CHECK(vpad_device_format_gpd_connect(&dev, buf, sizeof(buf)) > 0);
-    CHECK(strcmp(buf, "{\"action\":\"gpd_connect\",\"index\":2}") == 0);
-    CHECK(vpad_device_format_gpd_disconnect(&dev, buf, sizeof(buf)) > 0);
-    CHECK(strcmp(buf, "{\"action\":\"gpd_disconnect\",\"index\":2}") == 0);
-    CHECK(vpad_device_format_gpd_update(&dev, buf, 8) == -1);
-
-    vpad_device_set_button(&dev, VPAD_BUTTON_A, false);
-    CHECK(dev.state.buttons == 0x0100);
+    CHECK(vpad_device_set_button(&dev, VPAD_BUTTON_Y, true));
+    CHECK(dev.state.buttons == (0x1000U | 0x8000U));
+    CHECK(vpad_device_set_button(&dev, VPAD_BUTTON_A, false));
+    CHECK(dev.state.buttons == 0x8000U);
+    CHECK(!vpad_device_set_button(&dev, (vpad_button_t)99, true));
+    vpad_device_set_trigger(&dev, false, 200);
+    vpad_device_set_trigger(&dev, true, 55);
+    CHECK(dev.state.left_trigger == 200 && dev.state.right_trigger == 55);
+    vpad_device_set_stick(&dev, false, 1.0, -1.0);
+    CHECK(dev.state.left_x == 32767 && dev.state.left_y == -32768);
+    vpad_device_set_stick(&dev, true, 2.0, -2.0); /* clamped */
+    CHECK(dev.state.right_x == 32767 && dev.state.right_y == -32768);
+    vpad_device_set_stick(&dev, true, 0.5, -0.5);
+    CHECK(dev.state.right_x == 16384 && dev.state.right_y == -16384);
     vpad_device_connect(&dev, false);
     CHECK(!dev.connected);
     CHECK(dev.state.buttons == 0 && dev.state.left_trigger == 0 && dev.state.left_x == 0);
-
     vpad_device_connect(&dev, true);
     vpad_device_set_button(&dev, VPAD_BUTTON_B, true);
+    CHECK(dev.state.buttons == 0x2000U);
     vpad_device_neutral(&dev);
-    CHECK(dev.state.buttons == 0 && dev.state.left_y == 0);
-}
-
-static void write_text(const char *path, const char *text) {
-    FILE *fp = fopen(path, "w");
-    CHECK(fp != NULL);
-    fputs(text, fp);
-    fclose(fp);
-}
-
-static void test_scenario_load_and_apply(void) {
-    char path[] = "/tmp/vpad_test_XXXXXX";
-    int fd = mkstemp(path);
-    CHECK(fd >= 0);
-    close(fd);
-
-    write_text(path,
-               "# sample scenario\n"
-               "{\"t\":0.0,\"op\":\"connect\",\"index\":1}\n"
-               "{\"t\":0.1,\"op\":\"press\",\"button\":\"A\"}\n"
-               "{\"t\":0.2,\"op\":\"release\",\"button\":\"A\"}\n"
-               "{\"t\":0.3,\"op\":\"trigger\",\"axis\":\"RT\",\"value\":128}\n"
-               "{\"t\":0.4,\"op\":\"stick\",\"stick\":\"right\",\"x\":-1.0,\"y\":0.5}\n"
-               "{\"t\":0.5,\"op\":\"button\",\"button\":\"Start\",\"pressed\":true}\n"
-               "{\"t\":0.6,\"op\":\"neutral\"}\n"
-               "{\"t\":0.7,\"op\":\"disconnect\",\"index\":1}\n");
-
-    vpad_scenario_t sc;
-    char err[256];
-    CHECK(vpad_scenario_load(path, &sc, err, sizeof(err)));
-    CHECK(sc.count == 8);
-    CHECK(sc.events[0].type == VPAD_EVENT_CONNECT && sc.events[0].index == 1);
-    CHECK(sc.events[1].type == VPAD_EVENT_PRESS && sc.events[1].button == VPAD_BUTTON_A);
-    CHECK(sc.events[3].type == VPAD_EVENT_TRIGGER && sc.events[3].right &&
-          sc.events[3].trigger == 128);
-    CHECK(sc.events[4].type == VPAD_EVENT_STICK && sc.events[4].right);
-    CHECK(sc.events[5].type == VPAD_EVENT_BUTTON && sc.events[5].pressed);
-
-    vpad_device_t dev;
-    vpad_device_init(&dev, 0);
-    bool emit = false;
-    vpad_scenario_apply(&sc.events[0], &dev, &emit);
-    CHECK(dev.connected && !emit && dev.index == 1);
-    vpad_scenario_apply(&sc.events[1], &dev, &emit);
-    CHECK(emit && dev.state.buttons == 0x1000);
-    vpad_scenario_apply(&sc.events[2], &dev, &emit);
     CHECK(dev.state.buttons == 0);
-    vpad_scenario_apply(&sc.events[3], &dev, &emit);
-    CHECK(dev.state.right_trigger == 128);
-    vpad_scenario_apply(&sc.events[4], &dev, &emit);
-    CHECK(dev.state.right_x == -32768 && dev.state.right_y == 16384);
-    vpad_scenario_apply(&sc.events[5], &dev, &emit);
-    CHECK(dev.state.buttons == 0x0010);
-    vpad_scenario_apply(&sc.events[6], &dev, &emit);
-    CHECK(dev.state.buttons == 0 && dev.state.right_trigger == 0);
-    vpad_scenario_apply(&sc.events[7], &dev, &emit);
-    CHECK(!dev.connected && !emit);
+}
 
+static void test_axis_conversion(void) {
+    CHECK(vpad_axis_from_unit(0.0) == 0);
+    CHECK(vpad_axis_from_unit(1.0) == 32767);
+    CHECK(vpad_axis_from_unit(-1.0) == -32768);
+    CHECK(vpad_axis_from_unit(5.0) == 32767);
+    CHECK(vpad_axis_from_unit(-5.0) == -32768);
+    CHECK(vpad_axis_from_unit(0.5) == 16384);
+    CHECK(vpad_axis_from_unit(-0.5) == -16384);
+    CHECK(fabs(vpad_axis_to_unit(-32768) + 1.0) < 1e-9);
+    CHECK(fabs(vpad_axis_to_unit(32767) - 1.0) < 1e-9);
+}
+
+static void test_json(void) {
+    vpad_device_t dev;
+    vpad_device_init(&dev, 2);
+    char buf[256];
+    CHECK(vpad_device_format_gpd_connect(&dev, buf, sizeof(buf)) == (int)strlen(buf));
+    CHECK(strcmp(buf, "{\"action\":\"gpd_connect\",\"index\":2}") == 0);
+    CHECK(vpad_device_format_gpd_disconnect(&dev, buf, sizeof(buf)) == (int)strlen(buf));
+    CHECK(strcmp(buf, "{\"action\":\"gpd_disconnect\",\"index\":2}") == 0);
+    dev.state.buttons = 0x1000U;
+    dev.state.left_trigger = 128;
+    dev.state.right_trigger = 255;
+    dev.state.left_x = -32768;
+    dev.state.left_y = 32767;
+    dev.state.right_x = 16384;
+    dev.state.right_y = -16384;
+    CHECK(vpad_device_format_gpd_update(&dev, buf, sizeof(buf)) == (int)strlen(buf));
+    CHECK(strcmp(buf,
+                 "{\"action\":\"gpd_update\",\"index\":2,\"buttons\":4096,"
+                 "\"left_trigger\":128,\"right_trigger\":255,\"left_thumb_x\":-32768,"
+                 "\"left_thumb_y\":32767,\"right_thumb_x\":16384,\"right_thumb_y\":-16384}") == 0);
+    char tiny[8];
+    CHECK(vpad_device_format_gpd_update(&dev, tiny, sizeof(tiny)) == -1);
+    CHECK(vpad_device_format_gpd_connect(NULL, buf, sizeof(buf)) == -1);
+    vpad_device_t other = dev;
+    CHECK(vpad_state_equal(&dev.state, &other.state));
+    other.state.buttons ^= 1U;
+    CHECK(!vpad_state_equal(&dev.state, &other.state));
+}
+
+static void test_scenario_load_examples(void) {
+    vpad_scenario_t sc;
+    char err[512];
+    CHECK(vpad_scenario_load("examples/press_a.jsonl", &sc, err, sizeof(err)));
+    CHECK(sc.count == 8);
+    if (sc.count == 8) {
+        CHECK(sc.events[0].type == VPAD_EVENT_CONNECT);
+        CHECK(sc.events[2].type == VPAD_EVENT_PRESS && sc.events[2].button == VPAD_BUTTON_A);
+        CHECK(sc.events[4].type == VPAD_EVENT_TRIGGER && sc.events[4].trigger == 128);
+        CHECK(sc.events[5].type == VPAD_EVENT_STICK);
+        CHECK(sc.events[7].type == VPAD_EVENT_DISCONNECT);
+    }
     vpad_scenario_free(&sc);
 
-    /* Invalid: backwards timestamp */
-    write_text(path, "{\"t\":0.5,\"op\":\"connect\"}\n{\"t\":0.4,\"op\":\"neutral\"}\n");
-    CHECK(!vpad_scenario_load(path, &sc, err, sizeof(err)));
-    CHECK(strstr(err, "goes backwards") != NULL);
+    CHECK(vpad_scenario_load("examples/demo.jsonl", &sc, err, sizeof(err)));
+    CHECK(sc.count > 8);
+    vpad_scenario_free(&sc);
 
-    /* Invalid: unknown button */
-    write_text(path, "{\"t\":0.0,\"op\":\"press\",\"button\":\"Bogus\"}\n");
+    CHECK(vpad_scenario_load("examples/gate_matrix.jsonl", &sc, err, sizeof(err)));
+    CHECK(sc.count >= 20);
+    vpad_scenario_free(&sc);
+}
+
+static void test_scenario_errors(void) {
+    char path[256], err[512];
+    vpad_scenario_t sc;
+    CHECK(make_temp_with("{\"t\":0.1,\"op\":\"connect\"}\n{\"t\":0.05,\"op\":\"neutral\"}\n",
+                         path, sizeof(path)) == 0);
+    CHECK(!vpad_scenario_load(path, &sc, err, sizeof(err)));
+    CHECK(strstr(err, "goes backwards") != NULL && strstr(err, "line 2") != NULL);
+    unlink(path);
+
+    CHECK(make_temp_with("{\"t\":0,\"op\":\"fly\"}\n", path, sizeof(path)) == 0);
+    CHECK(!vpad_scenario_load(path, &sc, err, sizeof(err)));
+    CHECK(strstr(err, "unknown op") != NULL && strstr(err, "line 1") != NULL);
+    unlink(path);
+
+    CHECK(make_temp_with("{\"t\":0,\"op\":\"press\",\"button\":\"NOPE\"}\n", path, sizeof(path)) == 0);
     CHECK(!vpad_scenario_load(path, &sc, err, sizeof(err)));
     CHECK(strstr(err, "unknown button") != NULL);
-
-    /* Invalid: trigger out of range */
-    write_text(path, "{\"t\":0.0,\"op\":\"trigger\",\"axis\":\"LT\",\"value\":300}\n");
-    CHECK(!vpad_scenario_load(path, &sc, err, sizeof(err)));
-    CHECK(strstr(err, "0..255") != NULL);
-
-    /* Invalid: unknown op */
-    write_text(path, "{\"t\":0.0,\"op\":\"jump\"}\n");
-    CHECK(!vpad_scenario_load(path, &sc, err, sizeof(err)));
-    CHECK(strstr(err, "unknown op") != NULL);
-
     unlink(path);
+
+    CHECK(make_temp_with("{\"t\":0,\"op\":\"trigger\",\"axis\":\"LT\",\"value\":300}\n",
+                         path, sizeof(path)) == 0);
+    CHECK(!vpad_scenario_load(path, &sc, err, sizeof(err)));
+    CHECK(strstr(err, "trigger") != NULL);
+    unlink(path);
+
+    CHECK(make_temp_with("{\"t\":0,\"op\":\"stick\",\"stick\":\"left\",\"x\":1.5,\"y\":0}\n",
+                         path, sizeof(path)) == 0);
+    CHECK(!vpad_scenario_load(path, &sc, err, sizeof(err)));
+    CHECK(strstr(err, "stick") != NULL);
+    unlink(path);
+
+    CHECK(make_temp_with("{\"op\":\"neutral\"}\n", path, sizeof(path)) == 0);
+    CHECK(!vpad_scenario_load(path, &sc, err, sizeof(err)));
+    CHECK(strstr(err, "missing numeric") != NULL);
+    unlink(path);
+
+    CHECK(make_temp_with("{\"t\":0,\"op\":\"connect\",\"index\":9}\n", path, sizeof(path)) == 0);
+    CHECK(!vpad_scenario_load(path, &sc, err, sizeof(err)));
+    CHECK(strstr(err, "index") != NULL);
+    unlink(path);
+
+    CHECK(make_temp_with("# comment only\n\n", path, sizeof(path)) == 0);
+    CHECK(vpad_scenario_load(path, &sc, err, sizeof(err)));
+    CHECK(sc.count == 0);
+    vpad_scenario_free(&sc);
+    unlink(path);
+
+    CHECK(!vpad_scenario_load("/tmp/vpad_definitely_missing_scenario.jsonl", &sc, err, sizeof(err)));
+    CHECK(strstr(err, "cannot open") != NULL);
+}
+
+static void test_scenario_apply(void) {
+    vpad_device_t dev;
+    vpad_device_init(&dev, 0);
+    vpad_event_t ev;
+    bool emit = false;
+    memset(&ev, 0, sizeof(ev));
+
+    ev.type = VPAD_EVENT_CONNECT; ev.index = 3; ev.time_s = 0.0;
+    vpad_scenario_apply(&ev, &dev, &emit);
+    CHECK(dev.connected && dev.index == 3 && !emit);
+
+    ev.type = VPAD_EVENT_PRESS; ev.button = VPAD_BUTTON_A;
+    vpad_scenario_apply(&ev, &dev, &emit);
+    CHECK(dev.state.buttons == 0x1000U && emit);
+
+    ev.type = VPAD_EVENT_RELEASE; ev.button = VPAD_BUTTON_A;
+    vpad_scenario_apply(&ev, &dev, &emit);
+    CHECK(dev.state.buttons == 0 && emit);
+
+    ev.type = VPAD_EVENT_BUTTON; ev.button = VPAD_BUTTON_B; ev.pressed = true;
+    vpad_scenario_apply(&ev, &dev, &emit);
+    CHECK(dev.state.buttons == 0x2000U && emit);
+
+    ev.type = VPAD_EVENT_TRIGGER; ev.right = true; ev.trigger = 200;
+    vpad_scenario_apply(&ev, &dev, &emit);
+    CHECK(dev.state.right_trigger == 200 && emit);
+
+    ev.type = VPAD_EVENT_STICK; ev.right = false; ev.x = -1.0; ev.y = 1.0;
+    vpad_scenario_apply(&ev, &dev, &emit);
+    CHECK(dev.state.left_x == -32768 && dev.state.left_y == 32767 && emit);
+
+    ev.type = VPAD_EVENT_NEUTRAL;
+    vpad_scenario_apply(&ev, &dev, &emit);
+    CHECK(dev.state.buttons == 0 && dev.state.right_trigger == 0 && dev.state.left_x == 0 && emit);
+
+    ev.type = VPAD_EVENT_PRESS; ev.button = VPAD_BUTTON_X;
+    vpad_scenario_apply(&ev, &dev, &emit);
+    CHECK(dev.state.buttons == 0x4000U);
+    ev.type = VPAD_EVENT_DISCONNECT;
+    vpad_scenario_apply(&ev, &dev, &emit);
+    CHECK(!dev.connected && dev.state.buttons == 0);
+
+    ev.type = VPAD_EVENT_PRESS; ev.button = VPAD_BUTTON_A;
+    vpad_scenario_apply(&ev, &dev, &emit);
+    CHECK(dev.state.buttons == 0); /* updates after disconnect do not change state */
 }
 
 static void test_backends(void) {
-    CHECK(vpad_backend_count() >= 5);
-    char err[256];
+    CHECK(vpad_backend_count() >= 6);
+    int saw_inject = 0, saw_jsonl = 0, saw_udp = 0, saw_iohid = 0;
+    for (size_t i = 0; i < vpad_backend_count(); i++) {
+        const vpad_backend_info_t *info = vpad_backend_info(i);
+        CHECK(info && info->name && info->summary && info->spec_example);
+        if (!info) continue;
+        if (strcmp(info->name, "inject") == 0) saw_inject = 1;
+        if (strcmp(info->name, "jsonl") == 0) saw_jsonl = 1;
+        if (strcmp(info->name, "udp") == 0) saw_udp = 1;
+        if (strcmp(info->name, "iohid") == 0) saw_iohid = 1;
+    }
+    CHECK(saw_inject && saw_jsonl && saw_udp && saw_iohid);
+    CHECK(vpad_backend_info(999) == NULL);
+
+    char err[512];
     vpad_backend_t *b = vpad_backend_open("null", err, sizeof(err));
     CHECK(b != NULL);
     vpad_device_t dev;
     vpad_device_init(&dev, 0);
-    vpad_device_connect(&dev, true);
     CHECK(vpad_backend_connect(b, 0.0, &dev) == 0);
     CHECK(vpad_backend_update(b, 0.1, &dev) == 0);
     CHECK(vpad_backend_disconnect(b, 0.2, &dev) == 0);
     vpad_backend_close(b);
 
-    CHECK(vpad_backend_open("does-not-exist", err, sizeof(err)) == NULL);
+    CHECK(vpad_backend_open("bogus", err, sizeof(err)) == NULL);
     CHECK(strstr(err, "unknown backend") != NULL);
+    CHECK(vpad_backend_open("", err, sizeof(err)) == NULL);
     CHECK(vpad_backend_open("udp", err, sizeof(err)) == NULL);
-    CHECK(strstr(err, "host:port") != NULL);
+    CHECK(vpad_backend_open("udp:127.0.0.1", err, sizeof(err)) == NULL);
+    CHECK(vpad_backend_open("inject", err, sizeof(err)) == NULL);
+    CHECK(vpad_backend_open("inject:/tmp/vpad_no_such_socket.sock", err, sizeof(err)) == NULL);
+    CHECK(strstr(err, "cannot connect") != NULL);
+
+    /* jsonl backend writes exact wire lines */
+    char outpath[] = "/tmp/vpad_jsonl_out_XXXXXX";
+    int fd = mkstemp(outpath);
+    CHECK(fd >= 0);
+    if (fd >= 0) close(fd);
+    char spec[256];
+    snprintf(spec, sizeof(spec), "jsonl:%s", outpath);
+    b = vpad_backend_open(spec, err, sizeof(err));
+    CHECK(b != NULL);
+    if (b) {
+        vpad_device_connect(&dev, true);
+        CHECK(vpad_backend_connect(b, 0.0, &dev) == 0);
+        vpad_device_set_button(&dev, VPAD_BUTTON_A, true);
+        CHECK(vpad_backend_update(b, 0.5, &dev) == 0);
+        vpad_device_connect(&dev, false);
+        CHECK(vpad_backend_disconnect(b, 1.0, &dev) == 0);
+        vpad_backend_close(b);
+        FILE *fp = fopen(outpath, "r");
+        CHECK(fp != NULL);
+        if (fp) {
+            char line[512];
+            CHECK(fgets(line, sizeof(line), fp) != NULL);
+            CHECK(strcmp(line, "{\"action\":\"gpd_connect\",\"index\":0}\n") == 0);
+            CHECK(fgets(line, sizeof(line), fp) != NULL);
+            {
+                const char *prefix = "{\"action\":\"gpd_update\",\"index\":0,\"buttons\":4096,";
+                CHECK(strncmp(line, prefix, strlen(prefix)) == 0);
+            }
+            CHECK(fgets(line, sizeof(line), fp) != NULL);
+            CHECK(strcmp(line, "{\"action\":\"gpd_disconnect\",\"index\":0}\n") == 0);
+            CHECK(fgets(line, sizeof(line), fp) == NULL);
+            fclose(fp);
+        }
+        unlink(outpath);
+    }
+
+    /* dump backend trace */
+    char dumppath[] = "/tmp/vpad_dump_out_XXXXXX";
+    fd = mkstemp(dumppath);
+    CHECK(fd >= 0);
+    if (fd >= 0) close(fd);
+    snprintf(spec, sizeof(spec), "dump:%s", dumppath);
+    b = vpad_backend_open(spec, err, sizeof(err));
+    CHECK(b != NULL);
+    if (b) {
+        vpad_device_init(&dev, 0);
+        vpad_device_connect(&dev, true);
+        CHECK(vpad_backend_connect(b, 0.0, &dev) == 0);
+        vpad_device_set_button(&dev, VPAD_BUTTON_A, true);
+        CHECK(vpad_backend_update(b, 0.1, &dev) == 0);
+        vpad_device_set_button(&dev, VPAD_BUTTON_A, false);
+        CHECK(vpad_backend_update(b, 0.2, &dev) == 0);
+        vpad_device_connect(&dev, false);
+        CHECK(vpad_backend_disconnect(b, 0.3, &dev) == 0);
+        vpad_backend_close(b);
+        FILE *fp = fopen(dumppath, "r");
+        CHECK(fp != NULL);
+        if (fp) {
+            char content[1024];
+            size_t n = fread(content, 1, sizeof(content) - 1, fp);
+            content[n] = '\0';
+            fclose(fp);
+            CHECK(strstr(content, "connect index=0") != NULL);
+            CHECK(strstr(content, "buttons=0x1000") != NULL);
+            CHECK(strstr(content, "disconnect index=0 (2 updates, 2 button edges)") != NULL);
+        }
+        unlink(dumppath);
+    }
 }
 
 int main(void) {
-    test_buttons_and_names();
-    test_state_and_json();
-    test_scenario_load_and_apply();
+    test_buttons();
+    test_device_state();
+    test_axis_conversion();
+    test_json();
+    test_scenario_load_examples();
+    test_scenario_errors();
+    test_scenario_apply();
     test_backends();
-    printf("ok: %d checks passed\n", g_checks);
-    return 0;
+    if (g_failures == 0) {
+        printf("test_vpad: all %d checks passed\n", g_checks);
+        return 0;
+    }
+    fprintf(stderr, "test_vpad: %d of %d checks FAILED\n", g_failures, g_checks);
+    return 1;
 }
