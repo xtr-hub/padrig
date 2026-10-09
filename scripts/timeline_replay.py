@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""timeline_replay.py - replay/export a vpad JSONL scenario as a synthetic input timeline.
+
+Zero third-party dependencies (Python 3 standard library only). Works on Linux and
+macOS. Reads the same scenario format described in docs/scenario-format.md, checks
+timestamps and fields, flattens state-setting ops into explicit events, and writes
+one flat JSON object per line with millisecond timestamps (`at_ms`).
+
+Examples:
+  # validate + print the flattened timeline
+  scripts/timeline_replay.py --scenario examples/synthetic_gates.jsonl
+
+  # write a timeline file
+  scripts/timeline_replay.py --scenario examples/demo.jsonl --out build/demo.timeline.jsonl
+
+  # replay in real time into a named pipe (FIFO) consumed by an external bridge
+  mkfifo build/replay.fifo
+  scripts/timeline_replay.py --scenario examples/demo.jsonl --realtime --out build/replay.fifo
+
+  # check only (no output)
+  scripts/timeline_replay.py --scenario examples/synthetic_gates.jsonl --check
+"""
+import argparse
+import json
+import math
+import os
+import signal
+import sys
+import time
+
+try:  # behave like a normal Unix filter when the reader closes the pipe
+    signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+except (AttributeError, ValueError):
+    pass
+
+ALIASES = {
+    "DPAD_UP": "DPAD_UP", "UP": "DPAD_UP",
+    "DPAD_DOWN": "DPAD_DOWN", "DOWN": "DPAD_DOWN",
+    "DPAD_LEFT": "DPAD_LEFT", "LEFT": "DPAD_LEFT",
+    "DPAD_RIGHT": "DPAD_RIGHT", "RIGHT": "DPAD_RIGHT",
+    "START": "START", "MENU": "START",
+    "BACK": "BACK", "SELECT": "BACK", "VIEW": "BACK",
+    "L3": "L3", "LEFT_STICK": "L3",
+    "R3": "R3", "RIGHT_STICK": "R3",
+    "LB": "LB", "L1": "LB", "LEFT_SHOULDER": "LB",
+    "RB": "RB", "R1": "RB", "RIGHT_SHOULDER": "RB",
+    "GUIDE": "GUIDE", "HOME": "GUIDE",
+    "A": "A", "B": "B", "X": "X", "Y": "Y",
+}
+
+
+def die(msg):
+    print("timeline_replay: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+
+def load_scenario(path):
+    events = []
+    last_t = -1.0
+    try:
+        f = open(path, "r", encoding="utf-8")
+    except OSError as exc:
+        die("cannot open %s: %s" % (path, exc))
+    with f:
+        for lineno, raw in enumerate(f, 1):
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            try:
+                obj = json.loads(line)
+            except json.JSONDecodeError as exc:
+                die("%s:%d: invalid JSON: %s" % (path, lineno, exc))
+            if not isinstance(obj, dict):
+                die("%s:%d: expected a JSON object" % (path, lineno))
+            t = obj.get("t")
+            if isinstance(t, bool) or not isinstance(t, (int, float)) or not math.isfinite(t) or t < 0:
+                die("%s:%d: \"t\" must be a non-negative number" % (path, lineno))
+            if t < last_t:
+                die("%s:%d: timestamps must be non-decreasing (%.6g < %.6g)" % (path, lineno, t, last_t))
+            last_t = float(t)
+            op = obj.get("op")
+            if not isinstance(op, str):
+                die("%s:%d: missing string \"op\"" % (path, lineno))
+            index = obj.get("index", 0)
+            if isinstance(index, bool) or not isinstance(index, int) or not (0 <= index <= 3):
+                die("%s:%d: \"index\" must be an integer in 0..3" % (path, lineno))
+            events.append((lineno, float(t), op, obj))
+    return events
+
+
+def flatten(events, offset_ms=0.0, speed=1.0):
+    if speed <= 0:
+        die("--speed must be > 0")
+    out = []
+
+    def push(t, fields):
+        item = {"at_ms": int(round(offset_ms + t * 1000.0 / speed))}
+        item.update(fields)
+        out.append(item)
+
+    for lineno, t, op, obj in events:
+        where = "line %d" % lineno
+        if op == "connect" or op == "disconnect":
+            push(t, {"op": op, "index": int(obj.get("index", 0))})
+        elif op == "neutral":
+            push(t, {"op": "neutral"})
+        elif op in ("press", "release", "button"):
+            raw_name = obj.get("button")
+            if not isinstance(raw_name, str):
+                die("%s: \"%s\" needs string \"button\"" % (where, op))
+            name = ALIASES.get(raw_name.upper())
+            if name is None:
+                die("%s: unknown button \"%s\"" % (where, raw_name))
+            if op == "button":
+                if not isinstance(obj.get("pressed"), bool):
+                    die("%s: \"button\" needs boolean \"pressed\"" % where)
+                pressed = obj["pressed"]
+            else:
+                pressed = op == "press"
+            push(t, {"op": "key", "button": name, "pressed": 1 if pressed else 0})
+        elif op == "trigger":
+            axis = str(obj.get("axis", "")).upper()
+            if axis in ("LT", "LEFT"):
+                axis = "LT"
+            elif axis in ("RT", "RIGHT"):
+                axis = "RT"
+            else:
+                die("%s: trigger axis must be LT or RT" % where)
+            value = obj.get("value")
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not (0 <= value <= 255):
+                die("%s: trigger \"value\" must be 0..255" % where)
+            push(t, {"op": "trigger", "axis": axis, "value": int(round(value))})
+        elif op == "stick":
+            stick = str(obj.get("stick", "")).lower()
+            if stick not in ("left", "right", "l", "r"):
+                die("%s: stick must be left or right" % where)
+            stick = "left" if stick in ("left", "l") else "right"
+            x, y = obj.get("x"), obj.get("y")
+            for key, val in (("x", x), ("y", y)):
+                if isinstance(val, bool) or not isinstance(val, (int, float)) or not (-1.0 <= val <= 1.0):
+                    die("%s: stick %s must be in -1.0..1.0" % (where, key))
+            push(t, {"op": "stick", "stick": stick, "x": round(float(x), 6), "y": round(float(y), 6)})
+        else:
+            die("%s: unknown op \"%s\"" % (where, op))
+    return out
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Export/flatten or replay a vpad scenario as a timed synthetic input timeline.")
+    ap.add_argument("--scenario", required=True, help="input vpad JSONL scenario")
+    ap.add_argument("--out", default="-", help="output file or FIFO ('-' = stdout)")
+    ap.add_argument("--realtime", action="store_true", help="sleep according to at_ms before writing each line")
+    ap.add_argument("--speed", type=float, default=1.0, help="playback speed for --realtime (default 1.0)")
+    ap.add_argument("--offset-ms", type=float, default=0.0, help="milliseconds added to every at_ms (default 0)")
+    ap.add_argument("--check", action="store_true", help="validate only; write nothing")
+    args = ap.parse_args(argv)
+
+    events = load_scenario(args.scenario)
+    timeline = flatten(events, args.offset_ms, args.speed)
+    if args.check:
+        print("ok: %s - %d event(s), %d timeline line(s)" % (args.scenario, len(events), len(timeline)))
+        return 0
+
+    if args.out == "-":
+        out = sys.stdout
+        close_out = False
+    else:
+        out_dir = os.path.dirname(os.path.abspath(args.out))
+        if out_dir and not os.path.isdir(out_dir):
+            die("output directory does not exist: " + out_dir)
+        out = open(args.out, "w", encoding="utf-8")
+        close_out = True
+
+    try:
+        start = time.monotonic()
+        for item in timeline:
+            if args.realtime:
+                target = item["at_ms"] / 1000.0
+                delay = target - (time.monotonic() - start)
+                if delay > 0:
+                    time.sleep(delay)
+            out.write(json.dumps(item, separators=(",", ":"), ensure_ascii=True) + "\n")
+            out.flush()
+    finally:
+        if close_out:
+            out.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
