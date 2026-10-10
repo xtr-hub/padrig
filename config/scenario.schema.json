@@ -1,15 +1,16 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://example.invalid/vpad/scenario.schema.json",
   "title": "vpad JSONL scenario line",
-  "description": "Each non-empty, non-comment line of a .jsonl scenario is one flat object. Timestamps must be non-negative and non-decreasing across lines.",
+  "description": "One JSON object per line. Blank lines and lines whose first non-space character is '#' are ignored. Timestamps must be non-negative and non-decreasing.",
   "type": "object",
   "required": ["t", "op"],
+  "additionalProperties": false,
   "properties": {
     "t": {
       "type": "number",
       "minimum": 0,
-      "description": "Event time in seconds from the start of playback."
+      "description": "Timestamp in seconds (non-decreasing across the file)."
     },
     "op": {
       "type": "string",
@@ -19,64 +20,62 @@
       "type": "integer",
       "minimum": 0,
       "maximum": 3,
-      "description": "Controller slot for connect/disconnect (default 0)."
+      "default": 0,
+      "description": "Controller index (applies to connect)."
     },
     "button": {
       "type": "string",
-      "description": "Button name for press/release/button. Case-insensitive; aliases include A/B/X/Y, LB/RB/L1/R1, Back/Select/View, Start/Menu, Guide/Home, L3/R3, Up/Down/Left/Right/DPAD_*."
+      "description": "Button name. Canonical: DPAD_UP, DPAD_DOWN, DPAD_LEFT, DPAD_RIGHT, START, BACK, L3, R3, LB, RB, GUIDE, A, B, X, Y. Aliases accepted by the parser: L1, R1, LEFT_SHOULDER, RIGHT_SHOULDER, SELECT, VIEW, MENU, HOME, LEFT_STICK, RIGHT_STICK, UP, DOWN, LEFT, RIGHT (case-insensitive)."
     },
     "pressed": {
       "type": "boolean",
-      "description": "Required for op=button."
+      "description": "Absolute pressed state for op=button."
     },
     "axis": {
       "type": "string",
-      "enum": ["LT", "RT", "left", "right", "lt", "rt"],
-      "description": "Trigger axis for op=trigger."
+      "enum": ["LT", "RT", "left", "right"],
+      "description": "Trigger side for op=trigger (LT/left or RT/right)."
     },
     "value": {
       "type": "number",
       "minimum": 0,
       "maximum": 255,
-      "description": "Trigger value for op=trigger."
+      "description": "Trigger value for op=trigger (rounded to nearest integer)."
     },
     "stick": {
       "type": "string",
       "enum": ["left", "right", "L", "R"],
-      "description": "Stick for op=stick."
+      "description": "Stick side for op=stick."
     },
     "x": {
       "type": "number",
       "minimum": -1.0,
-      "maximum": 1.0
+      "maximum": 1.0,
+      "description": "Horizontal axis for op=stick; positive is right."
     },
     "y": {
       "type": "number",
       "minimum": -1.0,
-      "maximum": 1.0
+      "maximum": 1.0,
+      "description": "Vertical axis for op=stick; positive is up."
     }
   },
   "allOf": [
     {
-      "if": {"properties": {"op": {"const": "press"}}},
-      "then": {"required": ["button"]}
+      "if": { "properties": { "op": { "enum": ["press", "release", "button"] } } },
+      "then": { "required": ["button"] }
     },
     {
-      "if": {"properties": {"op": {"const": "release"}}},
-      "then": {"required": ["button"]}
+      "if": { "properties": { "op": { "const": "button" } } },
+      "then": { "required": ["pressed"] }
     },
     {
-      "if": {"properties": {"op": {"const": "button"}}},
-      "then": {"required": ["button", "pressed"]}
+      "if": { "properties": { "op": { "const": "trigger" } } },
+      "then": { "required": ["axis", "value"] }
     },
     {
-      "if": {"properties": {"op": {"const": "trigger"}}},
-      "then": {"required": ["axis", "value"]}
-    },
-    {
-      "if": {"properties": {"op": {"const": "stick"}}},
-      "then": {"required": ["stick", "x", "y"]}
+      "if": { "properties": { "op": { "const": "stick" } } },
+      "then": { "required": ["stick", "x", "y"] }
     }
-  ],
-  "additionalProperties": false
+  ]
 }

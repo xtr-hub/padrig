@@ -1,27 +1,33 @@
-# Integration example: `gpd_*` JSON remote-play channel
+# Integration note: XInput-style remote-play JSON channels
 
-Some remote-play control channels accept XInput-style JSON messages on an existing
-control/data channel. `vpad`'s `jsonl` and `udp` backends emit the exact subset
-below, so scenarios can be replayed into a compatible endpoint during testing.
+Some remote-play clients (for example UU Remote's Mac control channel) carry
+gamepad state as compact JSON objects with `gpd_connect` / `gpd_update` /
+`gpd_disconnect` actions. `vpad` is not tied to any such client, but its wire
+JSON (see [`../protocol.md`](../protocol.md)) is intentionally compatible with
+this shape:
 
-| Event | Message |
-| --- | --- |
-| connect | `{"action":"gpd_connect","index":0}` |
-| update | `{"action":"gpd_update","index":0,"buttons":0,...}` |
-| disconnect | `{"action":"gpd_disconnect","index":0}` |
+```json
+{"action":"gpd_connect","index":0}
+{"action":"gpd_update","index":0,"buttons":4096,"left_trigger":128,"right_trigger":0,"left_thumb_x":0,"left_thumb_y":0,"right_thumb_x":0,"right_thumb_y":0}
+{"action":"gpd_disconnect","index":0}
+```
 
-Typical consumer requirements:
+Typical uses:
 
-- The control channel must already be open before `gpd_connect`/`gpd_update`.
-- There is no acknowledgement; some consumers send a neutral update after connect
-  and periodically refresh state while a physical button is held.
-- View-only modes and unfocused windows may intentionally suppress controller input.
-- The remote host is responsible for translating the JSON into an OS virtual gamepad
-  (for example ViGEm/XInput on Windows or uinput on Linux).
+- **Protocol regression tests** — `vpad play --scenario examples/gate_matrix.jsonl --backend jsonl`
+  emits a deterministic stream covering buttons, triggers and sticks. Compare
+  it against a captured/expected trace or send it to a listener with
+  `--backend inject:/tmp/test.sock`.
+- **Finding missing input on a remote-play client** — reproduce a press with a
+  synthetic event instead of physical hardware. `examples/gate_matrix.jsonl`
+  covers every standard button bit plus guide/L3/R3; field names match the
+  XInput-style layout (`buttons` bitmask, `left_trigger`/`right_trigger`,
+  `left_thumb_x`/`y`, `right_thumb_x`/`y`).
+- **Stick/trigger conventions** — XInput Y positive is up; triggers are 0..255;
+  stick axes are signed 16-bit integers (`-32768..32767`).
 
-`vpad` is deliberately transport-agnostic: use `udp:` for a local harness, pipe
-`jsonl` output into your own adapter, or link `libvpad` sources directly to
-generate protocol messages.
-
-No vendor-specific credentials, device identifiers, or service endpoints are stored
-in this repository.
+Limits: `vpad` only generates scenario input and wire JSON. It does not inject
+into, patch, or debug a specific application; doing that safely (copies,
+signing, entitlements, TCC) is the responsibility of the integrating harness.
+Keep device IDs, account data, tokens, private log paths, and vendor binaries
+out of this repository.
