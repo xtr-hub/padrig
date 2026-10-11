@@ -1,11 +1,13 @@
-# Demo: buttons, triggers, sticks, neutral and disconnect.
-{"t":0.00,"op":"connect","index":0}
-{"t":0.05,"op":"neutral"}
-{"t":0.15,"op":"press","button":"A"}
-{"t":0.30,"op":"release","button":"A"}
-{"t":0.40,"op":"press","button":"B"}
-{"t":0.55,"op":"release","button":"B"}
-{"t":0.65,"op":"trigger","axis":"LT","value":128}
-{"t":0.75,"op":"stick","stick":"left","x":0.75,"y":-0.25}
-{"t":0.90,"op":"neutral"}
-{"t":1.00,"op":"disconnect","index":0}
+# Built-in demo scenario used by the README quick start.
+{"t":0.000,"op":"connect","index":0}
+{"t":0.050,"op":"neutral"}
+{"t":0.100,"op":"press","button":"A"}
+{"t":0.180,"op":"press","button":"B"}
+{"t":0.250,"op":"release","button":"A"}
+{"t":0.320,"op":"release","button":"B"}
+{"t":0.400,"op":"trigger","axis":"RT","value":200}
+{"t":0.500,"op":"stick","stick":"left","x":0.75,"y":-0.25}
+{"t":0.600,"op":"stick","stick":"right","x":-1.0,"y":1.0}
+{"t":0.700,"op":"button","button":"LB","pressed":true}
+{"t":0.800,"op":"neutral"}
+{"t":0.900,"op":"disconnect","index":0}

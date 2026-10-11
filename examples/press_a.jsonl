@@ -1,6 +1,9 @@
-# Example: press A, wait, release A, disconnect.
+# Minimal scenario: connect, press/release A, partial LT, left stick, neutral, disconnect.
 {"t":0.000,"op":"connect","index":0}
 {"t":0.050,"op":"neutral"}
-{"t":0.150,"op":"press","button":"A"}
-{"t":0.300,"op":"release","button":"A"}
-{"t":0.450,"op":"disconnect","index":0}
+{"t":0.100,"op":"press","button":"A"}
+{"t":0.250,"op":"release","button":"A"}
+{"t":0.300,"op":"trigger","axis":"LT","value":128}
+{"t":0.400,"op":"stick","stick":"left","x":0.75,"y":-0.25}
+{"t":0.500,"op":"neutral"}
+{"t":0.600,"op":"disconnect","index":0}
