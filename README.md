@@ -29,9 +29,13 @@ The same scenario can drive a dry-run trace in CI, a UDP test harness on another
   - `dump` — human-readable trace
   - `jsonl` — newline-delimited protocol JSON (`gpd_connect` / `gpd_update` / `gpd_disconnect`)
   - `udp` — send the same JSON datagrams to a host/port
+  - `inject` — send the same JSON lines to a UNIX stream socket (local scenario injection)
   - `iohid` — experimental `IOHIDUserDevice` virtual gamepad (macOS)
   - `null` — no-op sink
 - Built-in `demo`, `validate`, `play`, `backends`, and `doctor` commands.
+- `scripts/timeline_replay.py` — optional Python 3 stdlib helper that flattens a
+  scenario into a timed synthetic input timeline (file, stdout, or FIFO). See
+  [docs/synthetic-replay.md](docs/synthetic-replay.md).
 - Unit tests + GitHub Actions workflow.
 
 ## Quick start
@@ -59,6 +63,12 @@ make test
 
 # send to a local UDP listener
 ./build/vpad play --scenario examples/press_a.jsonl --backend udp:127.0.0.1:9876
+
+# inject wire JSON lines into a local UNIX stream socket listener
+./build/vpad play --scenario examples/gate_matrix.jsonl --backend inject:/tmp/vpad.sock
+
+# export a timed synthetic input timeline (Python 3 stdlib helper)
+python3 scripts/timeline_replay.py --scenario examples/synthetic_gates.jsonl --check
 ```
 
 Example output:
@@ -89,10 +99,13 @@ Scenarios are newline-delimited JSON objects. Lines starting with `#` and blank 
 Supported operations: `connect`, `disconnect`, `press`, `release`, `button` (absolute), `trigger` (`LT`/`RT`, 0..255), `stick` (`left`/`right`, -1.0..1.0, up/right positive), `neutral`.
 
 See [docs/scenario-format.md](docs/scenario-format.md) and [`config/scenario.schema.json`](config/scenario.schema.json).
+Ready-to-run examples: `examples/press_a.jsonl` (minimal), `examples/demo.jsonl`
+(tour), `examples/synthetic_gates.jsonl` (full synthetic input sweep), and
+`examples/gate_matrix.jsonl` (deterministic per-gate injection matrix).
 
 ## Wire JSON
 
-The `jsonl` and `udp` backends emit the same compact XInput-style JSON used by several remote-play control channels:
+The `jsonl`, `udp` and `inject` backends emit the same compact XInput-style JSON used by several remote-play control channels:
 
 ```json
 {"action":"gpd_connect","index":0}
@@ -113,10 +126,10 @@ Trigger values are `0..255`; stick axes are `-32768..32767`. Button bits follow 
 ├── docs/                        # architecture, backends, protocol, scenario spec
 ├── examples/                    # ready-to-run scenarios
 ├── include/vpad/                # public C headers
-├── scripts/                     # helper scripts
+├── scripts/                     # helper scripts (check.sh, check-examples.sh, timeline_replay.py)
 ├── src/
 │   ├── core/                    # gamepad state machine + scenario loader
-│   ├── backends/                # dump, jsonl, udp, iohid, registry
+│   ├── backends/                # dump, jsonl, udp, inject, iohid, null, registry
 │   └── cli/                     # vpad command-line tool
 ├── tests/                       # dependency-free C test suite
 ├── CONTRIBUTING.md

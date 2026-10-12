@@ -19,9 +19,11 @@ LIB_SRCS := \
 	src/core/gamepad.c \
 	src/core/scenario.c \
 	src/backends/backend.c \
+	src/backends/backend_null.c \
 	src/backends/backend_dump.c \
 	src/backends/backend_jsonl.c \
 	src/backends/backend_udp.c \
+	src/backends/backend_inject.c \
 	src/backends/backend_iohid.c
 
 CLI_SRCS := src/cli/main.c
@@ -55,6 +57,11 @@ test: $(BUILD_DIR)/test_vpad
 	./$(BUILD_DIR)/test_vpad
 	./$(BUILD_DIR)/vpad validate --scenario examples/press_a.jsonl
 	./$(BUILD_DIR)/vpad play --scenario examples/press_a.jsonl --backend dump --quiet
+	./$(BUILD_DIR)/vpad validate --scenario examples/synthetic_gates.jsonl
+	./$(BUILD_DIR)/vpad play --scenario examples/synthetic_gates.jsonl --backend jsonl --quiet > /dev/null
+	@if command -v python3 >/dev/null 2>&1; then \
+		python3 scripts/timeline_replay.py --scenario examples/synthetic_gates.jsonl --check; \
+	fi
 
 install: $(BUILD_DIR)/vpad
 	install -d $(DESTDIR)$(PREFIX)/bin
