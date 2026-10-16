@@ -20,6 +20,7 @@ static const backend_entry_t kBackends[] = {
     {"jsonl",  "wire JSON lines to stdout or a file (jsonl[:path])",      "jsonl"},
     {"udp",    "wire JSON datagrams to host:port (udp:127.0.0.1:9876)",   "udp:127.0.0.1:9876"},
     {"inject", "wire JSON lines to a UNIX stream socket (inject:/path)",  "inject:/tmp/vpad.sock"},
+    {"ojd",    "macOS virtual gamepad via OpenJoystickDriver endpoint",   "ojd:game-controller-compatible"},
 #if defined(__APPLE__)
     {"iohid",  "experimental virtual HID gamepad via IOHIDUserDevice",    "iohid"},
 #else
@@ -100,6 +101,13 @@ vpad_backend_t *vpad_backend_open(const char *spec, char *err, size_t errcap) {
             return NULL;
         }
         return vpad_backend_inject_open(target, err, errcap);
+    }
+    if (namelen == 3 && strncmp(spec, "ojd", 3) == 0) {
+        if (colon && !*arg) {
+            set_err(err, errcap, "ojd backend profile after ':' is empty (try ojd:generic)");
+            return NULL;
+        }
+        return vpad_backend_ojd_open(colon ? arg : NULL, err, errcap);
     }
     if (namelen == 5 && strncmp(spec, "iohid", 5) == 0) {
         vpad_device_t dev;
