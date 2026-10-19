@@ -29,7 +29,8 @@ static void usage(FILE *out) {
         "  jsonl[:path]       wire JSON lines (default stdout)\n"
         "  udp:host:port      wire JSON datagrams over UDP\n"
         "  inject:/path       wire JSON lines to a UNIX stream socket\n"
-        "  iohid              experimental virtual HID gamepad (macOS)\n"
+        "  ojd[:profile]      macOS virtual gamepad via OpenJoystickDriver endpoint\n"
+        "  iohid              experimental virtual HID gamepad (macOS, entitlement required)\n"
         "  null               discard events\n",
         VPAD_VERSION);
 }
