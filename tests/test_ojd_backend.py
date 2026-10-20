@@ -1,0 +1,239 @@
+#!/usr/bin/env python3
+"""End-to-end test for the ojd backend against a fake OJD endpoint.
+
+No OpenJoystickDriver installation is needed: the test speaks the documented
+endpoint wire protocol over an AF_UNIX socket in a temporary directory. It
+checks the HMAC token proof, FeedRequest profile, Frame mapping, KeepAlive
+during a >2 s idle gap, clean disconnect, and rejected-token diagnostics.
+"""
+import hashlib
+import hmac
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+API = "openjoystickdriver/v1alpha6"
+NONCE = "dGVzdC1ub25jZQ"
+TOKEN = "ojd_test_token"
+
+
+class FakeEndpoint(threading.Thread):
+    def __init__(self, sock_path, profile, reject=False, send_rumble=True):
+        super().__init__(daemon=True)
+        self.sock_path = sock_path
+        self.profile = profile
+        self.reject = reject
+        self.send_rumble = send_rumble
+        self.ready = threading.Event()
+        self.error = None
+        self.result = {"frames": [], "keepalives": 0, "feed_line_times": []}
+        self._server = None
+        self._conn = None
+
+    def run(self):
+        try:
+            if os.path.exists(self.sock_path):
+                os.unlink(self.sock_path)
+            srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            self._server = srv
+            srv.bind(self.sock_path)
+            srv.listen(1)
+            srv.settimeout(6.0)
+            self.ready.set()
+            conn, _ = srv.accept()
+            self._conn = conn
+            conn.settimeout(6.0)
+            stream = conn.makefile("rwb", buffering=0)
+
+            def send(obj):
+                data = (json.dumps(obj, separators=(",", ":")) + "\n").encode("utf-8")
+                stream.write(data)
+
+            def recv():
+                line = stream.readline()
+                if not line:
+                    return None
+                return json.loads(line.decode("utf-8"))
+
+            send({"apiVersion": API, "kind": "Challenge", "nonce": NONCE})
+            hello = recv()
+            if hello is None:
+                raise AssertionError("client closed before Hello")
+            self.result["hello"] = hello
+
+            key = hashlib.sha256(TOKEN.encode("utf-8")).digest()
+            message = ("OpenJoystickDriver endpoint hello 1\n" + NONCE + "\n\n\n").encode("utf-8")
+            expected_proof = hmac.new(key, message, hashlib.sha256).hexdigest()
+            if self.reject or hello.get("proof") != expected_proof:
+                send({
+                    "apiVersion": API,
+                    "kind": "Status",
+                    "status": "Failure",
+                    "code": "E1002",
+                    "message": "The token proof is wrong.",
+                })
+                return
+
+            send({"apiVersion": API, "kind": "Welcome", "version": "0.8.0",
+                  "scopes": ["Control"]})
+            req = recv()
+            if req is None:
+                raise AssertionError("client closed before FeedRequest")
+            self.result["feed_request"] = req
+            send({"apiVersion": API, "kind": "FeedSession", "as": req.get("as")})
+            if self.send_rumble:
+                send({"apiVersion": API, "kind": "RumbleCommand", "type": "StopRumble",
+                      "intensities": {"lowFrequency": 0, "highFrequency": 0}})
+
+            while True:
+                line = stream.readline()
+                if not line:
+                    break
+                now = time.monotonic()
+                obj = json.loads(line.decode("utf-8"))
+                self.result["feed_line_times"].append(now)
+                if obj.get("kind") == "Frame":
+                    self.result["frames"].append(obj)
+                elif obj.get("kind") == "KeepAlive":
+                    self.result["keepalives"] += 1
+                else:
+                    self.result.setdefault("unexpected", []).append(obj)
+            self.result["eof_time"] = time.monotonic()
+        except Exception as exc:  # pragma: no cover - reported by assertions
+            self.error = repr(exc)
+        finally:
+            self.ready.set()
+            try:
+                if self._conn is not None:
+                    self._conn.close()
+            except OSError:
+                pass
+            try:
+                if self._server is not None:
+                    self._server.close()
+            except OSError:
+                pass
+
+
+def frame_axes(frame, name):
+    return frame.get("axes", {}).get(name, 0.0)
+
+
+def check(cond, message):
+    if not cond:
+        raise AssertionError(message)
+
+
+def main():
+    if len(sys.argv) < 2:
+        print("usage: test_ojd_backend.py /path/to/vpad", file=sys.stderr)
+        return 2
+    vpad = os.path.abspath(sys.argv[1])
+    repo = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    example = os.path.join(repo, "examples", "press_a.jsonl")
+    tmpdir = tempfile.mkdtemp(prefix="vpad_ojd_test_")
+
+    try:
+        # 1. Successful real-time run with a 2.5 s idle gap that needs KeepAlive.
+        sock_path = os.path.join(tmpdir, "ojd.sock")
+        endpoint = FakeEndpoint(sock_path, "GameControllerCompatible")
+        endpoint.start()
+        check(endpoint.ready.wait(2.0), "fake endpoint did not start")
+        scenario = os.path.join(tmpdir, "scenario.jsonl")
+        with open(scenario, "w", encoding="utf-8") as handle:
+            handle.write("\n".join([
+                '{"t":0.0,"op":"connect","index":0}',
+                '{"t":0.1,"op":"press","button":"A"}',
+                '{"t":0.5,"op":"release","button":"A"}',
+                '{"t":3.0,"op":"press","button":"B"}',
+                '{"t":3.2,"op":"trigger","axis":"RT","value":128}',
+                '{"t":3.4,"op":"stick","stick":"left","x":0.5,"y":-0.5}',
+                '{"t":3.6,"op":"neutral"}',
+                '{"t":3.8,"op":"disconnect","index":0}',
+            ]) + "\n")
+        env = os.environ.copy()
+        env["VPAD_OJD_SOCKET"] = sock_path
+        env["VPAD_OJD_TOKEN"] = TOKEN
+        env["VPAD_OJD_TOKEN_NAME"] = "vpad"
+        proc = subprocess.run(
+            [vpad, "play", "--scenario", scenario, "--backend",
+             "ojd:game-controller-compatible", "--realtime", "--quiet"],
+            env=env, capture_output=True, text=True, timeout=20)
+        endpoint.join(timeout=3.0)
+        check(endpoint.error is None, f"fake endpoint error: {endpoint.error}")
+        check(not endpoint.is_alive(), "fake endpoint did not finish")
+        check(proc.returncode == 0, f"vpad failed rc={proc.returncode}: {proc.stderr}")
+        check(proc.stdout == "", f"unexpected stdout: {proc.stdout!r}")
+        check(proc.stderr == "", f"unexpected stderr: {proc.stderr!r}")
+        run = endpoint.result
+
+        hello = run.get("hello", {})
+        check(hello.get("apiVersion") == API, f"Hello apiVersion: {hello}")
+        check(hello.get("kind") == "Hello", f"Hello kind: {hello}")
+        check(hello.get("scopes") == ["Control"], f"Hello scopes: {hello}")
+        check(hello.get("tokenName") == "vpad", f"Hello tokenName: {hello}")
+        check(run.get("feed_request") == {
+            "apiVersion": API, "kind": "FeedRequest", "as": "GameControllerCompatible"
+        }, f"FeedRequest: {run.get('feed_request')}")
+
+        frames = run.get("frames", [])
+        check(len(frames) == 6, f"expected 6 Frame lines, got {len(frames)}: {frames}")
+        check(all(f.get("apiVersion") == API and f.get("kind") == "Frame" for f in frames),
+              "Frame envelope is wrong")
+        check(frames[0].get("buttons") == ["South"], f"frame 0 buttons: {frames[0]}")
+        check(frames[1].get("buttons") == [], f"frame 1 buttons: {frames[1]}")
+        check(frames[2].get("buttons") == ["East"], f"frame 2 buttons: {frames[2]}")
+        check(frames[3].get("buttons") == ["East"], f"frame 3 buttons: {frames[3]}")
+        check(abs(frame_axes(frames[3], "RightTrigger") - 128.0 / 255.0) < 0.001,
+              f"frame 3 RightTrigger: {frames[3]}")
+        check(abs(frame_axes(frames[4], "LeftStickX") - 0.5) < 0.001,
+              f"frame 4 LeftStickX: {frames[4]}")
+        check(abs(frame_axes(frames[4], "LeftStickY") - 0.5) < 0.001,
+              f"frame 4 LeftStickY (vpad -0.5 becomes OJD +0.5): {frames[4]}")
+        check(frames[5].get("buttons") == [] and
+              all(abs(v) < 1e-9 for v in frames[5].get("axes", {}).values()),
+              f"frame 5 neutral: {frames[5]}")
+
+        # KeepAlive must have bridged the 2.5 s gap with no gap near OJD's 2 s idle limit.
+        times = run.get("feed_line_times", [])
+        times.append(run.get("eof_time", times[-1] if times else 0.0))
+        max_gap = max((b - a for a, b in zip(times, times[1:])), default=0.0)
+        check(run.get("keepalives", 0) >= 2,
+              f"expected KeepAlive lines during idle gap, got {run.get('keepalives', 0)}")
+        check(max_gap < 1.8, f"line gap too close to OJD's 2 s idle timeout: {max_gap:.3f}s")
+        check("unexpected" not in run, f"unexpected lines: {run.get('unexpected')}")
+        check("RumbleCommand" not in proc.stderr, "rumble feedback leaked to stderr")
+
+        # 2. Rejected token: clear diagnostic and non-zero exit, no crash.
+        sock_bad = os.path.join(tmpdir, "ojd_bad.sock")
+        bad = FakeEndpoint(sock_bad, "GameControllerCompatible", reject=True)
+        bad.start()
+        check(bad.ready.wait(2.0), "fake endpoint (reject) did not start")
+        env_bad = os.environ.copy()
+        env_bad["VPAD_OJD_SOCKET"] = sock_bad
+        env_bad["VPAD_OJD_TOKEN"] = "wrong-token"
+        env_bad["VPAD_OJD_TOKEN_NAME"] = "vpad"
+        proc_bad = subprocess.run(
+            [vpad, "play", "--scenario", example, "--backend", "ojd", "--quiet"],
+            env=env_bad, capture_output=True, text=True, timeout=10)
+        bad.join(timeout=3.0)
+        check(proc_bad.returncode != 0, "rejected token should fail")
+        check("E1002" in proc_bad.stderr or "rejected hello" in proc_bad.stderr,
+              f"missing rejection diagnostic: {proc_bad.stderr!r}")
+        check(TOKEN not in proc_bad.stdout and TOKEN not in proc_bad.stderr,
+              "token leaked into output")
+
+        print("ojd backend test: fake endpoint handshake, frames, keepalive and errors passed")
+        return 0
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

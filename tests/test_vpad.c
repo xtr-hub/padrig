@@ -3,6 +3,7 @@
 #include "vpad/backend.h"
 #include "vpad/gamepad.h"
 #include "vpad/scenario.h"
+#include "../src/backends/backend_ojd.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -267,8 +268,8 @@ static void test_scenario_apply(void) {
 }
 
 static void test_backends(void) {
-    CHECK(vpad_backend_count() >= 6);
-    int saw_inject = 0, saw_jsonl = 0, saw_udp = 0, saw_iohid = 0;
+    CHECK(vpad_backend_count() >= 7);
+    int saw_inject = 0, saw_jsonl = 0, saw_udp = 0, saw_iohid = 0, saw_ojd = 0;
     for (size_t i = 0; i < vpad_backend_count(); i++) {
         const vpad_backend_info_t *info = vpad_backend_info(i);
         CHECK(info && info->name && info->summary && info->spec_example);
@@ -277,8 +278,9 @@ static void test_backends(void) {
         if (strcmp(info->name, "jsonl") == 0) saw_jsonl = 1;
         if (strcmp(info->name, "udp") == 0) saw_udp = 1;
         if (strcmp(info->name, "iohid") == 0) saw_iohid = 1;
+        if (strcmp(info->name, "ojd") == 0) saw_ojd = 1;
     }
-    CHECK(saw_inject && saw_jsonl && saw_udp && saw_iohid);
+    CHECK(saw_inject && saw_jsonl && saw_udp && saw_iohid && saw_ojd);
     CHECK(vpad_backend_info(999) == NULL);
 
     char err[512];
@@ -370,6 +372,130 @@ static void test_backends(void) {
     }
 }
 
+static void bytes_to_hex(const uint8_t *bytes, size_t len, char *out) {
+    static const char kHex[] = "0123456789abcdef";
+    for (size_t i = 0; i < len; ++i) {
+        out[i * 2] = kHex[bytes[i] >> 4];
+        out[i * 2 + 1] = kHex[bytes[i] & 0x0fU];
+    }
+    out[len * 2] = '\0';
+}
+
+static void test_ojd_crypto_and_frame(void) {
+    uint8_t digest[32];
+    char hex[65];
+    char out_hex[65];
+
+    vpad_ojd_sha256((const uint8_t *)"abc", 3, digest);
+    bytes_to_hex(digest, sizeof(digest), hex);
+    CHECK(strcmp(hex, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad") == 0);
+
+    vpad_ojd_sha256((const uint8_t *)"", 0, digest);
+    bytes_to_hex(digest, sizeof(digest), hex);
+    CHECK(strcmp(hex, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855") == 0);
+
+    /* Two-block message crossing the 56-byte padding boundary. */
+    const char *sha_vec = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
+    vpad_ojd_sha256((const uint8_t *)sha_vec, strlen(sha_vec), digest);
+    bytes_to_hex(digest, sizeof(digest), hex);
+    CHECK(strcmp(hex, "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1") == 0);
+
+    /* RFC 4231 test case 1. */
+    uint8_t key20[20];
+    memset(key20, 0x0b, sizeof(key20));
+    vpad_ojd_hmac_sha256_hex(key20, sizeof(key20), (const uint8_t *)"Hi There", 8, out_hex);
+    CHECK(strcmp(out_hex, "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7") == 0);
+
+    /* OJD token proof vector: key = SHA256(token), message uses empty origin/port lines. */
+    vpad_ojd_sha256((const uint8_t *)"ojd_test_token", 14, digest);
+    vpad_ojd_hmac_sha256_hex(digest, sizeof(digest),
+                             (const uint8_t *)"OpenJoystickDriver endpoint hello 1\n"
+                                               "dGVzdC1ub25jZQ\n\n\n",
+                             53, out_hex);
+    CHECK(strcmp(out_hex, "0f5e438473634c066b8d4e58b04b2c6c9b4e1092a85b8f115ab268c67249abe6") == 0);
+
+    /* Frame serialization: button names, axis signs (vpad Y up, OJD Y down) and trigger scale. */
+    vpad_device_t dev;
+    vpad_device_init(&dev, 0);
+    vpad_device_connect(&dev, true);
+    CHECK(vpad_device_set_button(&dev, VPAD_BUTTON_DPAD_UP, true));
+    CHECK(vpad_device_set_button(&dev, VPAD_BUTTON_L3, true));
+    CHECK(vpad_device_set_button(&dev, VPAD_BUTTON_LB, true));
+    CHECK(vpad_device_set_button(&dev, VPAD_BUTTON_GUIDE, true));
+    CHECK(vpad_device_set_button(&dev, VPAD_BUTTON_A, true));
+    CHECK(vpad_device_set_button(&dev, VPAD_BUTTON_B, true));
+    vpad_device_set_trigger(&dev, false, 128);
+    vpad_device_set_trigger(&dev, true, 255);
+    vpad_device_set_stick(&dev, false, 0.5, 0.5);
+    vpad_device_set_stick(&dev, true, -0.25, -0.5);
+    char frame[768];
+    int n = vpad_ojd_format_frame(&dev, frame, sizeof(frame));
+    CHECK(n > 0);
+    CHECK(strcmp(frame,
+                 "{\"apiVersion\":\"openjoystickdriver/v1alpha6\",\"kind\":\"Frame\","
+                 "\"buttons\":[\"DpadUp\",\"LeftStickClick\",\"LeftShoulder\",\"Guide\","
+                 "\"South\",\"East\"],\"axes\":{\"LeftStickX\":0.5000,\"LeftStickY\":-0.5000,"
+                 "\"RightStickX\":-0.2500,\"RightStickY\":0.5000,\"LeftTrigger\":0.5020,"
+                 "\"RightTrigger\":1.0000}}") == 0);
+    CHECK(n == (int)strlen(frame));
+    CHECK(vpad_ojd_format_frame(&dev, frame, 16) == -1);
+
+    vpad_device_neutral(&dev);
+    n = vpad_ojd_format_frame(&dev, frame, sizeof(frame));
+    CHECK(n > 0);
+    CHECK(strstr(frame, "\"buttons\":[]") != NULL);
+    CHECK(strstr(frame, "\"LeftStickX\":0.0000") != NULL);
+    CHECK(strstr(frame, "\"LeftStickY\":0.0000") != NULL);
+    CHECK(strstr(frame, "\"RightTrigger\":0.0000") != NULL);
+    CHECK(strstr(frame, "-0.0000") == NULL);
+}
+
+static void test_ojd_config_errors(void) {
+    char err[512];
+    char saved_token[256];
+    char saved_name[256];
+    char saved_socket[256];
+    const char *old_token = getenv("VPAD_OJD_TOKEN");
+    const char *old_name = getenv("VPAD_OJD_TOKEN_NAME");
+    const char *old_socket = getenv("VPAD_OJD_SOCKET");
+    int had_token = old_token && strlen(old_token) < sizeof(saved_token);
+    int had_name = old_name && strlen(old_name) < sizeof(saved_name);
+    int had_socket = old_socket && strlen(old_socket) < sizeof(saved_socket);
+    if (had_token) snprintf(saved_token, sizeof(saved_token), "%s", old_token);
+    if (had_name) snprintf(saved_name, sizeof(saved_name), "%s", old_name);
+    if (had_socket) snprintf(saved_socket, sizeof(saved_socket), "%s", old_socket);
+
+    unsetenv("VPAD_OJD_TOKEN");
+    unsetenv("VPAD_OJD_TOKEN_NAME");
+    unsetenv("VPAD_OJD_SOCKET");
+    CHECK(vpad_backend_open("ojd", err, sizeof(err)) == NULL);
+    CHECK(strstr(err, "VPAD_OJD_TOKEN") != NULL);
+
+    setenv("VPAD_OJD_TOKEN", "ojd_test_token", 1);
+    CHECK(vpad_backend_open("ojd:bogus", err, sizeof(err)) == NULL);
+    CHECK(strstr(err, "unknown profile") != NULL);
+    CHECK(vpad_backend_open("ojd:", err, sizeof(err)) == NULL);
+    CHECK(strstr(err, "empty") != NULL);
+
+    setenv("VPAD_OJD_TOKEN_NAME", "bad name", 1);
+    CHECK(vpad_backend_open("ojd", err, sizeof(err)) == NULL);
+    CHECK(strstr(err, "VPAD_OJD_TOKEN_NAME") != NULL);
+    unsetenv("VPAD_OJD_TOKEN_NAME");
+
+    /* A valid configuration opens without touching the socket; playback connects later. */
+    setenv("VPAD_OJD_SOCKET", "/tmp/vpad_no_such_ojd_endpoint.sock", 1);
+    vpad_backend_t *b = vpad_backend_open("ojd:generic", err, sizeof(err));
+    CHECK(b != NULL);
+    if (b) vpad_backend_close(b);
+    b = vpad_backend_open("ojd:GameControllerCompatible", err, sizeof(err));
+    CHECK(b != NULL);
+    if (b) vpad_backend_close(b);
+
+    if (had_token) setenv("VPAD_OJD_TOKEN", saved_token, 1); else unsetenv("VPAD_OJD_TOKEN");
+    if (had_name) setenv("VPAD_OJD_TOKEN_NAME", saved_name, 1); else unsetenv("VPAD_OJD_TOKEN_NAME");
+    if (had_socket) setenv("VPAD_OJD_SOCKET", saved_socket, 1); else unsetenv("VPAD_OJD_SOCKET");
+}
+
 int main(void) {
     test_buttons();
     test_device_state();
@@ -379,6 +505,8 @@ int main(void) {
     test_scenario_errors();
     test_scenario_apply();
     test_backends();
+    test_ojd_crypto_and_frame();
+    test_ojd_config_errors();
     if (g_failures == 0) {
         printf("test_vpad: all %d checks passed\n", g_checks);
         return 0;
