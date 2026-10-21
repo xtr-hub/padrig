@@ -23,8 +23,15 @@ Typical uses:
   covers every standard button bit plus guide/L3/R3; field names match the
   XInput-style layout (`buttons` bitmask, `left_trigger`/`right_trigger`,
   `left_thumb_x`/`y`, `right_thumb_x`/`y`).
+- **Full-stack virtual controller tests** — `vpad play --scenario ... --backend ojd --realtime`
+  publishes a real macOS virtual Xbox-style gamepad through a running
+  OpenJoystickDriver app. Applications that enumerate `GCController` see it as
+  an Xbox Wireless Controller and receive real controller callbacks, without
+  modifying the application under test. Setup, profiles and the token
+  environment variable are documented in [`../backends.md`](../backends.md).
 - **Stick/trigger conventions** — XInput Y positive is up; triggers are 0..255;
-  stick axes are signed 16-bit integers (`-32768..32767`).
+  stick axes are signed 16-bit integers (`-32768..32767`). The `ojd` backend
+  negates Y for OJD frames, whose Y axis is positive down.
 
 Limits: `vpad` only generates scenario input and wire JSON. It does not inject
 into, patch, or debug a specific application; doing that safely (copies,

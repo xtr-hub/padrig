@@ -68,7 +68,9 @@ for `connect`, `disconnect`, `update`, and `close`:
 - Backends must never call `exit()` or print unstructured output to stdout unless they are
   explicitly a trace/stream backend. Diagnostics go to stderr via the error buffer or `fprintf(stderr, ...)`.
 - Existing backends: `null`, `dump` (human trace), `jsonl` (wire JSON lines), `udp`
-  (wire JSON datagrams), `iohid` (experimental native virtual HID on macOS).
+  (wire JSON datagrams), `inject` (wire JSON lines to a UNIX socket), `ojd` (real
+  macOS virtual gamepad through an OpenJoystickDriver endpoint), `iohid`
+  (experimental entitlement-gated native virtual HID on macOS).
 - New backends must:
   1. live in `src/backends/backend_<name>.c` and be declared in `include/vpad/backend.h`
      only as an internal constructor (keep public surface small);

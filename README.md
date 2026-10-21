@@ -6,7 +6,7 @@
 - reproducible bug reports ("press A at t=0.2s, hold LT at 40% for 500ms")
 - a single scenario file that can be rendered as human-readable traces, XInput-style JSON, UDP datagrams, or a macOS HID device
 
-> Status: early-stage / experimental. The core state machine, scenario player, and dump/JSONL/UDP backends are functional and covered by tests. The native `iohid` backend is experimental and depends on macOS Input Monitoring / HID entitlements (see [docs/backends.md](docs/backends.md)).
+> Status: early-stage / experimental. The core state machine, scenario player, and dump/JSONL/UDP/UNIX-socket backends are functional and covered by tests. On stock macOS the `ojd` backend publishes a real virtual Xbox-style gamepad through a running [OpenJoystickDriver](https://openjoystickdriver.net) app (no SIP/AMFI changes, no reboot). The direct `iohid` backend is experimental and gated by Apple's restricted `com.apple.developer.hid.virtual.device` entitlement (see [docs/backends.md](docs/backends.md)).
 
 ## Why this exists
 
@@ -15,7 +15,7 @@ Debugging controller input through remote-play software is painful: input is inv
 1. a **portable virtual gamepad model** (buttons, triggers, sticks, XInput-style bitmasks and JSON)
 2. **scenario playback** with a pluggable backend (trace, JSONL, UDP, native HID)
 
-The same scenario can drive a dry-run trace in CI, a UDP test harness on another machine, or (with the required entitlements) a virtual HID device on macOS.
+The same scenario can drive a dry-run trace in CI, a UDP test harness on another machine, a UNIX-socket injector, or a real macOS virtual gamepad visible to GameController and remote-play clients.
 
 ## Features
 
@@ -30,7 +30,8 @@ The same scenario can drive a dry-run trace in CI, a UDP test harness on another
   - `jsonl` — newline-delimited protocol JSON (`gpd_connect` / `gpd_update` / `gpd_disconnect`)
   - `udp` — send the same JSON datagrams to a host/port
   - `inject` — send the same JSON lines to a UNIX stream socket (local scenario injection)
-  - `iohid` — experimental `IOHIDUserDevice` virtual gamepad (macOS)
+  - `ojd` — on macOS, publish a real virtual Xbox-style gamepad through a running OpenJoystickDriver endpoint (no vpad entitlement; token via `VPAD_OJD_TOKEN`)
+  - `iohid` — experimental direct `IOHIDUserDevice` virtual gamepad (macOS; requires restricted Apple entitlement, fails closed otherwise)
   - `null` — no-op sink
 - Built-in `demo`, `validate`, `play`, `backends`, and `doctor` commands.
 - `scripts/timeline_replay.py` — optional Python 3 stdlib helper that flattens a
@@ -66,6 +67,10 @@ make test
 
 # inject wire JSON lines into a local UNIX stream socket listener
 ./build/vpad play --scenario examples/gate_matrix.jsonl --backend inject:/tmp/vpad.sock
+
+# publish a real macOS virtual Xbox-style gamepad (requires OpenJoystickDriver; see below)
+export VPAD_OJD_TOKEN='ojd_...'   # from: ojd access grant --token vpad --scope control
+./build/vpad play --scenario examples/demo.jsonl --backend ojd --realtime
 
 # export a timed synthetic input timeline (Python 3 stdlib helper)
 python3 scripts/timeline_replay.py --scenario examples/synthetic_gates.jsonl --check
@@ -129,7 +134,7 @@ Trigger values are `0..255`; stick axes are `-32768..32767`. Button bits follow 
 ├── scripts/                     # helper scripts (check.sh, check-examples.sh, timeline_replay.py)
 ├── src/
 │   ├── core/                    # gamepad state machine + scenario loader
-│   ├── backends/                # dump, jsonl, udp, inject, iohid, null, registry
+│   ├── backends/                # dump, jsonl, udp, inject, ojd, iohid, null, registry
 │   └── cli/                     # vpad command-line tool
 ├── tests/                       # dependency-free C test suite
 ├── CONTRIBUTING.md
@@ -137,13 +142,49 @@ Trigger values are `0..255`; stick axes are `-32768..32767`. Button bits follow 
 └── LICENSE
 ```
 
-## Native HID backend (`iohid`)
+## Virtual gamepad backend (`ojd`)
+
+On macOS, `vpad` can publish a real virtual gamepad (`045E:0B13`, exposed by
+the OS as `Xbox Wireless Controller` and to GameController as
+`GCXboxGamepad`) through [OpenJoystickDriver](https://openjoystickdriver.net)
+(OJD), a signed app that holds Apple's restricted virtual-HID entitlement.
+`vpad` itself needs no entitlement and does not modify SIP, AMFI, system
+extensions, or installed apps.
+
+One-time setup (see [docs/backends.md](docs/backends.md) for details):
+
+1. Install and launch OpenJoystickDriver 0.8.0+ and grant it **Input
+   Monitoring** and **Accessibility** in System Settings.
+2. Enable OJD's local endpoint and create a control token:
+   `ojd access enable` then `ojd access grant --token vpad --scope control`.
+3. Export the token printed by the grant: `export VPAD_OJD_TOKEN='ojd_...'`.
+   Never commit the token or put it in scripts/logs.
+
+```sh
+./build/vpad play --scenario examples/demo.jsonl --backend ojd --realtime
+./build/vpad play --scenario examples/demo.jsonl --backend ojd:generic --realtime
+```
+
+Supported profile suffixes: `game-controller-compatible` (default),
+`generic`, `sdl-compatible`, `in-control-compatible`, `dual-sense-compatible`.
+The backend keeps the feed alive across long scenario pauses with protocol
+keepalives and removes the virtual gamepad on `disconnect` or exit.
+`tests/test_ojd_backend.py` verifies the protocol against a fake endpoint, so
+`make test` does not need OJD installed.
+
+## Direct HID backend (`iohid`)
 
 ```sh
 ./build/vpad play --scenario examples/demo.jsonl --backend iohid
 ```
 
-This backend creates an `IOHIDUserDevice` gamepad with 16 buttons and six 8-bit axes/triggers. On modern macOS, creating a userspace HID device typically requires Input Monitoring permission and may be blocked by TCC, hardened runtime, or the absence of a DriverKit/AMFI entitlement. `vpad` will report the failure clearly; the other backends remain fully functional. See [docs/backends.md](docs/backends.md) for troubleshooting and the roadmap for a DriverKit backend.
+This experimental backend calls `IOHIDUserDeviceCreateWithProperties` directly
+with a 16-button, six-axis report descriptor. On stock macOS it fails closed:
+the kernel requires the restricted `com.apple.developer.hid.virtual.device`
+entitlement from a provisioning profile. Input Monitoring/Accessibility alone
+do not grant it, and ad-hoc signing with the entitlement is rejected by AMFI at
+launch. The backend reports this clearly and exits non-zero. It never attempts
+to bypass TCC, AMFI or SIP. See [docs/backends.md](docs/backends.md) for details.
 
 ## Development
 
