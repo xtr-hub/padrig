@@ -4,11 +4,12 @@ UNAME_S := $(shell uname -s)
 
 CPPFLAGS += -Iinclude
 CFLAGS ?= -O2
-CFLAGS += -std=c99 -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion
+CFLAGS += -std=c99 -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion -pthread
 LDLIBS ?=
+LDLIBS += -pthread
 
 ifeq ($(UNAME_S),Darwin)
-  CFLAGS += -DVPAD_WITH_IOHID=1
+  CFLAGS += -DVPAD_WITH_IOHID=1 -fblocks
   LDLIBS += -framework IOKit -framework CoreFoundation
 endif
 
@@ -24,6 +25,7 @@ LIB_SRCS := \
 	src/backends/backend_jsonl.c \
 	src/backends/backend_udp.c \
 	src/backends/backend_inject.c \
+	src/backends/backend_ojd.c \
 	src/backends/backend_iohid.c
 
 CLI_SRCS := src/cli/main.c
@@ -61,6 +63,7 @@ test: $(BUILD_DIR)/test_vpad
 	./$(BUILD_DIR)/vpad play --scenario examples/synthetic_gates.jsonl --backend jsonl --quiet > /dev/null
 	@if command -v python3 >/dev/null 2>&1; then \
 		python3 scripts/timeline_replay.py --scenario examples/synthetic_gates.jsonl --check; \
+		python3 tests/test_ojd_backend.py ./build/vpad; \
 	fi
 
 install: $(BUILD_DIR)/vpad

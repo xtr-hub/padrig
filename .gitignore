@@ -5,7 +5,7 @@ scratch/
 *.a
 *.dSYM/
 *.out
-vpad
+/vpad
 
 # Editor / OS noise
 .DS_Store
