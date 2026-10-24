@@ -1,10 +1,9 @@
 # Integration note: XInput-style remote-play JSON channels
 
-Some remote-play clients (for example UU Remote's Mac control channel) carry
-gamepad state as compact JSON objects with `gpd_connect` / `gpd_update` /
-`gpd_disconnect` actions. `vpad` is not tied to any such client, but its wire
-JSON (see [`../protocol.md`](../protocol.md)) is intentionally compatible with
-this shape:
+Some remote-play clients carry gamepad state as compact JSON objects with
+`gpd_connect` / `gpd_update` / `gpd_disconnect` actions. `vpad` is not tied to
+any such client, but its wire JSON (see [`../protocol.md`](../protocol.md)) is
+intentionally compatible with this shape:
 
 ```json
 {"action":"gpd_connect","index":0}

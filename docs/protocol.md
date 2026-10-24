@@ -42,5 +42,5 @@ Scenario inputs are unit floats (`-1.0..1.0`), converted by
 non-negatives by `32767`, round half away from zero, clamp to `int16_t`.
 Triggers are integer `0..255`.
 
-See [`integrations/uu-remote.md`](integrations/uu-remote.md) for a generic
-XInput-style remote-play control-channel mapping.
+See [`integrations/remote-play-json.md`](integrations/remote-play-json.md) for a
+generic XInput-style remote-play control-channel mapping.

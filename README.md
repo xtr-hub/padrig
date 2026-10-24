@@ -1,6 +1,6 @@
-# vpad — Virtual Gamepad Lab for macOS
+# vpad — Virtual Gamepad Lab for macOS and Linux
 
-`vpad` is a small, dependency-free C toolkit and command-line utility for **defining, validating, replaying, and exporting synthetic gamepad input** on macOS. It is designed to be useful anywhere you need deterministic controller input without a physical gamepad:
+`vpad` is a small, dependency-free C toolkit and command-line utility for **defining, validating, replaying, and exporting synthetic gamepad input** on macOS and Linux. It is designed to be useful anywhere you need deterministic controller input without a physical gamepad:
 
 - automated tests for games, emulators, remote-play clients, and input bridges
 - reproducible bug reports ("press A at t=0.2s, hold LT at 40% for 500ms")
@@ -56,6 +56,9 @@ make test
 # dry-run trace (no timing delay)
 ./build/vpad play --scenario examples/press_a.jsonl --backend dump
 
+# built-in demo scenario (same trace shape as below)
+./build/vpad demo --backend dump --quiet
+
 # emit protocol JSON lines
 ./build/vpad play --scenario examples/press_a.jsonl --backend jsonl
 
@@ -76,14 +79,18 @@ export VPAD_OJD_TOKEN='ojd_...'   # from: ojd access grant --token vpad --scope 
 python3 scripts/timeline_replay.py --scenario examples/synthetic_gates.jsonl --check
 ```
 
-Example output:
+Example output of `vpad demo --backend dump --quiet` (stdout; with `--quiet` the
+stderr summary is suppressed):
 
 ```text
 [  0.000s] connect index=0
 [  0.050s] update  index=0 buttons=0x0000 lt=0 rt=0 l=(0,0) r=(0,0)
-[  0.100s] press   A -> buttons=0x1000
-[  0.250s] release A -> buttons=0x0000
-[  0.300s] disconnect index=0 (2 updates, 2 button edges)
+[  0.100s] update  index=0 buttons=0x1000 lt=0 rt=0 l=(0,0) r=(0,0)
+[  0.250s] update  index=0 buttons=0x0000 lt=0 rt=0 l=(0,0) r=(0,0)
+[  0.300s] update  index=0 buttons=0x0000 lt=128 rt=0 l=(0,0) r=(0,0)
+[  0.400s] update  index=0 buttons=0x0000 lt=128 rt=0 l=(24575,-8192) r=(0,0)
+[  0.500s] update  index=0 buttons=0x0000 lt=0 rt=0 l=(0,0) r=(0,0)
+[  0.600s] disconnect index=0 (6 updates, 2 button edges)
 ```
 
 ## Scenario format
@@ -137,7 +144,6 @@ Trigger values are `0..255`; stick axes are `-32768..32767`. Button bits follow 
 │   ├── backends/                # dump, jsonl, udp, inject, ojd, iohid, null, registry
 │   └── cli/                     # vpad command-line tool
 ├── tests/                       # dependency-free C test suite
-├── CONTRIBUTING.md
 ├── Makefile
 └── LICENSE
 ```

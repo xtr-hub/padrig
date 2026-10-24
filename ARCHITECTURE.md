@@ -9,9 +9,9 @@ investigation or remote-play integration.
 
 - This directory (`virtual-gamepad/`) is a **standalone repository**. It must build
   and test using only files inside this directory.
-- Investigation artifacts (packet captures, screenshots, app disassembly, logs from
-  third-party apps, probe dylibs, private notes) belong outside this repo, under the
-  parent `reports/` / `sim_gamepad/` folders. Do not commit them here.
+- Private artifacts (packet captures, screenshots, app disassembly, logs from
+  third-party apps, probe dylibs, private notes) belong outside this repo. Do not
+  commit them here.
 - Never hard-code paths, device IDs, account data, tokens, cookies, or machine-specific
   values. Use CLI arguments, environment variables, or scenario files.
 - Integration notes for a specific consumer (for example a remote-play JSON bridge)
@@ -128,36 +128,29 @@ make test
 - Never rewrite published history or force-push `main` without explicit approval.
 - Tag releases only when `make test` passes on a clean checkout.
 
-## 9. Working with subagents (investigation + repo hygiene)
+## 9. Working with automated agents and repo hygiene
 
-- Subagents must read this file before editing anything in `virtual-gamepad/`.
-- Investigation subagents write findings to the parent project's `reports/` directory
-  and must not edit this repo unless explicitly assigned a code task here.
-- Code-assigned subagents must keep changes within this repo; any experiment scratch
-  files go to a git-ignored `scratch/` directory (already ignored via `build/`? create
-  `scratch/` and add it to `.gitignore` if needed) and are never committed.
-- Do not ask the user for passwords, tokens, or credentials in subagent prompts.
-  Use pre-authorized tools, keychain/environment credentials already provided by the
-  user, or non-privileged paths. If a privileged step is unavoidable, report it once
-  to the parent session with exact command and rationale; never loop on prompts.
-- Never modify `/Applications/UURemote.app` or other installed apps from this repo's
-  tasks. Optional live-test instructions must operate on copies under the parent
-  project directory and document restoration commands.
+- Automated contributors must read this file before editing anything in `virtual-gamepad/`.
+- Keep code changes within this repository; any experiment scratch files go to the
+  git-ignored `scratch/` directory and are never committed.
+- Do not ask for passwords, tokens, or credentials. Use environment variables,
+  pre-authorized tools, or non-privileged paths. If a privileged step is unavoidable,
+  document the exact command and rationale once; never loop on prompts.
+- Never modify installed third-party apps from this repo's tasks. Optional live-test
+  instructions must operate on copies and document restoration commands.
 
 ## 10. Security and credential policy
 
 - No secrets, credentials, cookies, signing identities, or tokens in the repo,
   scenarios, tests, commit messages, or logs.
-- Avoid prompting for a password more than once per investigation: structure work so
-  all privileged operations needing elevation are grouped behind one explicit,
-  user-approved step, or avoided using unprivileged alternatives. Prefer
-  non-interactive, already-authorized mechanisms (e.g., existing keychain items,
-  `uuyc-cli`, user-level LaunchAgents) over repeated `sudo` prompts.
+- Avoid repeated privileged prompts: group any elevation behind one explicit,
+  user-approved step, or use unprivileged alternatives. Prefer non-interactive,
+  already-authorized mechanisms over repeated `sudo` prompts.
 - The native `iohid` backend must fail closed with a clear diagnostic when the OS
   denies virtual HID creation; it must never attempt to bypass TCC, AMFI, or SIP.
 
 ## 11. Current optional integration
 
-`docs/integrations/uu-remote.md` describes how the `jsonl`/`udp` backends map to an
-XInput-style JSON control channel used by some remote-play clients. This is an
+`docs/integrations/remote-play-json.md` describes how the `jsonl`/`udp` backends map
+to an XInput-style JSON control channel used by some remote-play clients. This is an
 example integration only; core code and tests must not depend on it.

@@ -33,10 +33,10 @@ test double.
 ./build/vpad play --scenario examples/gate_matrix.jsonl --backend inject:/tmp/vpad.sock
 ```
 
-Constraints: the path must fit `sockaddr_un.sun_path` (103 bytes on macOS), the
-listener must already be bound and listening, and the peer must read promptly
-(writes are synchronous blocking writes). The backend never bypasses OS
-sandboxing or permissions.
+Constraints: the path must fit `sockaddr_un.sun_path` (103 bytes on macOS, 107
+bytes on Linux), the listener must already be bound and listening, and the peer
+must read promptly (writes are synchronous blocking writes). The backend never
+bypasses OS sandboxing or permissions.
 
 ## `udp`
 
@@ -81,7 +81,9 @@ GameController and HID clients.
    ```
 
 The endpoint socket defaults to
-`"$TMPDIR/com.openjoystickdriver.endpoint.sock"`. Environment variables:
+`"$TMPDIR/com.openjoystickdriver.endpoint.sock"` (or
+`/tmp/com.openjoystickdriver.endpoint.sock` when `TMPDIR` is unset). Environment
+variables:
 
 | Variable | Required | Meaning |
 |----------|----------|---------|
