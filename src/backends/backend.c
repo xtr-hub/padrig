@@ -21,7 +21,7 @@ static const backend_entry_t kBackends[] = {
     {"udp",    "wire JSON datagrams to host:port (udp:127.0.0.1:9876)",   "udp:127.0.0.1:9876"},
     {"inject", "wire JSON lines to a UNIX stream socket (inject:/path)",  "inject:/tmp/vpad.sock"},
     {"ojd",    "macOS virtual gamepad via OpenJoystickDriver endpoint",   "ojd:game-controller-compatible"},
-#if defined(__APPLE__)
+#if defined(__APPLE__) && defined(VPAD_WITH_IOHID)
     {"iohid",  "experimental virtual HID gamepad via IOHIDUserDevice",    "iohid"},
 #else
     {"iohid",  "virtual HID gamepad (macOS only; unavailable here)",      "iohid"},

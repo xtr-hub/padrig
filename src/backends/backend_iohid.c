@@ -15,7 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#if defined(__APPLE__)
+#if defined(__APPLE__) && defined(VPAD_WITH_IOHID)
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
@@ -243,7 +243,7 @@ vpad_backend_t *vpad_backend_iohid_open(const vpad_device_t *initial, char *err,
     return backend;
 }
 
-#else /* !__APPLE__ */
+#else /* !__APPLE__ or VPAD_WITH_IOHID not enabled */
 
 vpad_backend_t *vpad_backend_iohid_open(const vpad_device_t *initial, char *err, size_t errcap) {
     (void)initial;

@@ -14,7 +14,7 @@
 
 static void usage(FILE *out) {
     fprintf(out,
-        "vpad %s — Virtual Gamepad Lab for macOS\n"
+        "vpad %s — Virtual Gamepad Lab for macOS and Linux\n"
         "\n"
         "Usage:\n"
         "  vpad backends\n"
