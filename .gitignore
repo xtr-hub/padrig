@@ -5,7 +5,14 @@ scratch/
 *.a
 *.dSYM/
 *.out
+*.log
+*.dylib
+*.so
 /vpad
+
+# Python cache
+__pycache__/
+*.pyc
 
 # Editor / OS noise
 .DS_Store
