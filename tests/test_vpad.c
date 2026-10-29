@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "vpad/backend.h"
 #include "vpad/gamepad.h"
+#include "vpad/remap.h"
 #include "vpad/scenario.h"
 #include "../src/backends/backend_ojd.h"
 
@@ -69,6 +70,81 @@ static void test_buttons(void) {
     CHECK(!vpad_button_from_name(NULL, &out));
     CHECK(vpad_button_bit((vpad_button_t)99) == 0);
     CHECK(strcmp(vpad_button_name((vpad_button_t)99), "UNKNOWN") == 0);
+}
+
+static void test_remap(void) {
+    vpad_remap_t r;
+    char err[256];
+    vpad_remap_init(&r);
+    for (int i = 0; i < (int)VPAD_BUTTON_COUNT; i++) CHECK(r.buttons[i] == (vpad_button_t)i);
+    CHECK(!r.trigger_right[0] && r.trigger_right[1]);
+
+    CHECK(vpad_remap_parse(&r, "A=B,B=A,X=Y,Y=X,LT=RT,RT=LT", err, sizeof(err)));
+    CHECK(r.buttons[VPAD_BUTTON_A] == VPAD_BUTTON_B);
+    CHECK(r.buttons[VPAD_BUTTON_B] == VPAD_BUTTON_A);
+    CHECK(r.buttons[VPAD_BUTTON_X] == VPAD_BUTTON_Y);
+    CHECK(r.buttons[VPAD_BUTTON_Y] == VPAD_BUTTON_X);
+    CHECK(r.trigger_right[0] && !r.trigger_right[1]);
+
+    vpad_event_t ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.type = VPAD_EVENT_PRESS;
+    ev.button = VPAD_BUTTON_A;
+    CHECK(vpad_remap_apply_event(&r, &ev) && ev.button == VPAD_BUTTON_B);
+    ev.type = VPAD_EVENT_RELEASE;
+    ev.button = VPAD_BUTTON_B;
+    CHECK(vpad_remap_apply_event(&r, &ev) && ev.button == VPAD_BUTTON_A);
+    ev.type = VPAD_EVENT_BUTTON;
+    ev.button = VPAD_BUTTON_X;
+    ev.pressed = true;
+    CHECK(vpad_remap_apply_event(&r, &ev) && ev.button == VPAD_BUTTON_Y && ev.pressed);
+    ev.type = VPAD_EVENT_TRIGGER;
+    ev.right = false;
+    ev.trigger = 128;
+    CHECK(vpad_remap_apply_event(&r, &ev) && ev.right && ev.trigger == 128);
+    ev.type = VPAD_EVENT_TRIGGER;
+    ev.right = true;
+    CHECK(vpad_remap_apply_event(&r, &ev) && !ev.right);
+    ev.type = VPAD_EVENT_STICK;
+    ev.right = false;
+    CHECK(vpad_remap_apply_event(&r, &ev) && !ev.right);
+    ev.type = VPAD_EVENT_NEUTRAL;
+    CHECK(vpad_remap_apply_event(&r, &ev));
+    CHECK(vpad_remap_apply_event(NULL, &ev)); /* NULL remap is identity */
+    CHECK(!vpad_remap_apply_event(&r, NULL));
+
+    /* Aliases, whitespace, mixed case, and a three-cycle. */
+    CHECK(vpad_remap_parse(&r, " l1 = RB , RB = START , START = LB ", err, sizeof(err)));
+    CHECK(r.buttons[VPAD_BUTTON_LB] == VPAD_BUTTON_RB);
+    CHECK(r.buttons[VPAD_BUTTON_RB] == VPAD_BUTTON_START);
+    CHECK(r.buttons[VPAD_BUTTON_START] == VPAD_BUTTON_LB);
+    CHECK(vpad_remap_parse(&r, "lt=rt,rt=lt", err, sizeof(err)));
+    CHECK(r.trigger_right[0] && !r.trigger_right[1]);
+    CHECK(vpad_remap_parse(&r, "A=A,LT=LT", err, sizeof(err))); /* identity is valid */
+
+    CHECK(!vpad_remap_parse(&r, "", err, sizeof(err)));
+    CHECK(strstr(err, "empty") != NULL);
+    CHECK(!vpad_remap_parse(&r, "A=B", err, sizeof(err)));
+    CHECK(strstr(err, "not one-to-one") != NULL);
+    CHECK(!vpad_remap_parse(&r, "LT=RT", err, sizeof(err)));
+    CHECK(strstr(err, "not one-to-one") != NULL);
+    CHECK(!vpad_remap_parse(&r, "A=B,B=X", err, sizeof(err)));
+    CHECK(strstr(err, "not one-to-one") != NULL);
+    CHECK(!vpad_remap_parse(&r, "A=Z", err, sizeof(err)));
+    CHECK(strstr(err, "unknown destination") != NULL);
+    CHECK(!vpad_remap_parse(&r, "Q=A", err, sizeof(err)));
+    CHECK(strstr(err, "unknown source") != NULL);
+    CHECK(!vpad_remap_parse(&r, "A=RT", err, sizeof(err)));
+    CHECK(strstr(err, "mapped separately") != NULL);
+    CHECK(!vpad_remap_parse(&r, "A=B,A=X", err, sizeof(err)));
+    CHECK(strstr(err, "more than once") != NULL);
+    CHECK(!vpad_remap_parse(&r, "A=B,B=A,", err, sizeof(err)));
+    CHECK(!vpad_remap_parse(&r, "A", err, sizeof(err)));
+    CHECK(!vpad_remap_parse(&r, "A==B", err, sizeof(err)));
+    /* A failed parse resets to identity. */
+    CHECK(r.buttons[VPAD_BUTTON_A] == VPAD_BUTTON_A);
+    CHECK(r.buttons[VPAD_BUTTON_B] == VPAD_BUTTON_B);
+    CHECK(!r.trigger_right[0] && r.trigger_right[1]);
 }
 
 static void test_device_state(void) {
@@ -498,6 +574,7 @@ static void test_ojd_config_errors(void) {
 
 int main(void) {
     test_buttons();
+    test_remap();
     test_device_state();
     test_axis_conversion();
     test_json();
