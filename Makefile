@@ -18,6 +18,7 @@ OBJ_DIR := $(BUILD_DIR)/obj
 
 LIB_SRCS := \
 	src/core/gamepad.c \
+	src/core/remap.c \
 	src/core/scenario.c \
 	src/backends/backend.c \
 	src/backends/backend_null.c \
@@ -59,6 +60,8 @@ test: $(BUILD_DIR)/test_vpad
 	./$(BUILD_DIR)/test_vpad
 	./$(BUILD_DIR)/vpad validate --scenario examples/press_a.jsonl
 	./$(BUILD_DIR)/vpad play --scenario examples/press_a.jsonl --backend dump --quiet
+	./$(BUILD_DIR)/vpad validate --scenario examples/press_a.jsonl --remap 'A=B,B=A,LT=RT,RT=LT' --quiet
+	./$(BUILD_DIR)/vpad play --scenario examples/press_a.jsonl --backend jsonl --remap 'A=B,B=A' --quiet | grep -q '"buttons":8192'
 	./$(BUILD_DIR)/vpad validate --scenario examples/synthetic_gates.jsonl
 	./$(BUILD_DIR)/vpad play --scenario examples/synthetic_gates.jsonl --backend jsonl --quiet > /dev/null
 	@if command -v python3 >/dev/null 2>&1; then \

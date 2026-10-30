@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "vpad/backend.h"
 #include "vpad/gamepad.h"
+#include "vpad/remap.h"
 #include "vpad/scenario.h"
 
 #include <errno.h>
@@ -18,11 +19,16 @@ static void usage(FILE *out) {
         "\n"
         "Usage:\n"
         "  vpad backends\n"
-        "  vpad validate --scenario PATH [--quiet]\n"
-        "  vpad play --scenario PATH [--backend SPEC] [--realtime] [--speed F] [--quiet]\n"
-        "  vpad demo [--backend SPEC] [--realtime] [--speed F] [--quiet]\n"
+        "  vpad validate --scenario PATH [--remap SPEC] [--quiet]\n"
+        "  vpad play --scenario PATH [--backend SPEC] [--remap SPEC] [--realtime] [--speed F] [--quiet]\n"
+        "  vpad demo [--backend SPEC] [--remap SPEC] [--realtime] [--speed F] [--quiet]\n"
         "  vpad doctor\n"
         "  vpad version\n"
+        "\n"
+        "Control remapping (--remap):\n"
+        "  SPEC is comma-separated SRC=DST pairs forming a one-to-one permutation,\n"
+        "  e.g. A=B,B=A,X=Y,Y=X,LT=RT,RT=LT. Buttons map to buttons and triggers\n"
+        "  map only between LT and RT. Events are remapped before backend output.\n"
         "\n"
         "Backend specs:\n"
         "  dump[:path]        human-readable trace (default stdout)\n"
@@ -64,6 +70,17 @@ static const char *opt_value(int argc, char **argv, int *i, const char *name) {
     return NULL;
 }
 
+static int parse_remap_option(const char *spec, vpad_remap_t *remap) {
+    vpad_remap_init(remap);
+    if (!spec) return 0;
+    char err[256];
+    if (!vpad_remap_parse(remap, spec, err, sizeof(err))) {
+        fprintf(stderr, "vpad: invalid --remap: %s\n", err);
+        return 2;
+    }
+    return 0;
+}
+
 static int cmd_backends(void) {
     size_t n = vpad_backend_count();
     printf("Backends (%zu):\n", n);
@@ -78,10 +95,13 @@ static int cmd_backends(void) {
 
 static int cmd_validate(int argc, char **argv) {
     const char *path = NULL;
+    const char *remap_spec = NULL;
     int quiet = 0;
     for (int i = 0; i < argc; i++) {
         const char *v = opt_value(argc, argv, &i, "--scenario");
         if (v) { path = v; continue; }
+        v = opt_value(argc, argv, &i, "--remap");
+        if (v) { remap_spec = v; continue; }
         if (strcmp(argv[i], "--quiet") == 0) { quiet = 1; continue; }
         fprintf(stderr, "vpad: validate: unknown argument \"%s\"\n", argv[i]);
         return 2;
@@ -90,6 +110,9 @@ static int cmd_validate(int argc, char **argv) {
         fprintf(stderr, "vpad: validate requires --scenario PATH\n");
         return 2;
     }
+    vpad_remap_t remap;
+    int rrc = parse_remap_option(remap_spec, &remap);
+    if (rrc != 0) return rrc;
     vpad_scenario_t sc;
     char err[512];
     if (!vpad_scenario_load(path, &sc, err, sizeof(err))) {
@@ -102,6 +125,7 @@ static int cmd_validate(int argc, char **argv) {
 }
 
 static int play_loaded(const vpad_scenario_t *sc, const char *backend_spec,
+                       const vpad_remap_t *remap,
                        int realtime, double speed, int quiet) {
     char err[512];
     vpad_backend_t *backend = vpad_backend_open(backend_spec, err, sizeof(err));
@@ -117,7 +141,14 @@ static int play_loaded(const vpad_scenario_t *sc, const char *backend_spec,
     unsigned updates = 0, edges = 0;
     int rc = 0;
     for (size_t i = 0; i < sc->count; i++) {
-        const vpad_event_t *ev = &sc->events[i];
+        vpad_event_t mapped = sc->events[i];
+        if (remap && !vpad_remap_apply_event(remap, &mapped)) {
+            fprintf(stderr, "vpad: remap failed at t=%.3fs (event #%zu)\n",
+                    mapped.time_s, i + 1);
+            rc = 1;
+            break;
+        }
+        const vpad_event_t *ev = &mapped;
         if (realtime) sleep_until(&start, ev->time_s / speed);
         bool emit_update = false;
         vpad_scenario_apply(ev, &dev, &emit_update);
@@ -163,6 +194,7 @@ static int play_loaded(const vpad_scenario_t *sc, const char *backend_spec,
 static int cmd_play(int argc, char **argv) {
     const char *path = NULL;
     const char *backend_spec = "dump";
+    const char *remap_spec = NULL;
     int realtime = 0, quiet = 0;
     double speed = 1.0;
     for (int i = 0; i < argc; i++) {
@@ -170,6 +202,8 @@ static int cmd_play(int argc, char **argv) {
         if (v) { path = v; continue; }
         v = opt_value(argc, argv, &i, "--backend");
         if (v) { backend_spec = v; continue; }
+        v = opt_value(argc, argv, &i, "--remap");
+        if (v) { remap_spec = v; continue; }
         v = opt_value(argc, argv, &i, "--speed");
         if (v) {
             char *end = NULL;
@@ -189,13 +223,17 @@ static int cmd_play(int argc, char **argv) {
         fprintf(stderr, "vpad: play requires --scenario PATH\n");
         return 2;
     }
+    vpad_remap_t remap;
+    int rrc = parse_remap_option(remap_spec, &remap);
+    if (rrc != 0) return rrc;
     vpad_scenario_t sc;
     char err[512];
     if (!vpad_scenario_load(path, &sc, err, sizeof(err))) {
         fprintf(stderr, "vpad: %s\n", err);
         return 1;
     }
-    int rc = play_loaded(&sc, backend_spec, realtime, speed, quiet);
+    int rc = play_loaded(&sc, backend_spec, remap_spec ? &remap : NULL,
+                         realtime, speed, quiet);
     vpad_scenario_free(&sc);
     return rc;
 }
@@ -219,11 +257,14 @@ static int push_event(vpad_scenario_t *sc, double t, vpad_event_type_t type, int
 
 static int cmd_demo(int argc, char **argv) {
     const char *backend_spec = "dump";
+    const char *remap_spec = NULL;
     int realtime = 0, quiet = 0;
     double speed = 1.0;
     for (int i = 0; i < argc; i++) {
         const char *v = opt_value(argc, argv, &i, "--backend");
         if (v) { backend_spec = v; continue; }
+        v = opt_value(argc, argv, &i, "--remap");
+        if (v) { remap_spec = v; continue; }
         v = opt_value(argc, argv, &i, "--speed");
         if (v) {
             char *end = NULL;
@@ -239,6 +280,9 @@ static int cmd_demo(int argc, char **argv) {
         fprintf(stderr, "vpad: demo: unknown argument \"%s\"\n", argv[i]);
         return 2;
     }
+    vpad_remap_t remap;
+    int rrc = parse_remap_option(remap_spec, &remap);
+    if (rrc != 0) return rrc;
     vpad_scenario_t sc;
     memset(&sc, 0, sizeof(sc));
     int ok = 0;
@@ -255,7 +299,8 @@ static int cmd_demo(int argc, char **argv) {
         vpad_scenario_free(&sc);
         return 1;
     }
-    int rc = play_loaded(&sc, backend_spec, realtime, speed, quiet);
+    int rc = play_loaded(&sc, backend_spec, remap_spec ? &remap : NULL,
+                         realtime, speed, quiet);
     vpad_scenario_free(&sc);
     return rc;
 }
