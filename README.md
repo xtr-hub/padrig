@@ -25,6 +25,7 @@ The same scenario can drive a dry-run trace in CI, a UDP test harness on another
 - Xbox-style layout: A/B/X/Y, bumpers, triggers, sticks, D-pad, Back/Start/Guide/L3/R3.
 - XInput-compatible button bitmask (`A=0x1000`, `B=0x2000`, `X=0x4000`, `Y=0x8000`, …).
 - JSONL scenario format with timestamps and validation.
+- Simultaneous one-to-one control remapping via `--remap` (e.g. `A=B,B=A,LT=RT,RT=LT`) on `play`, `demo`, and `validate`; see [docs/remapping.md](docs/remapping.md).
 - Backends:
   - `dump` — human-readable trace
   - `jsonl` — newline-delimited protocol JSON (`gpd_connect` / `gpd_update` / `gpd_disconnect`)
@@ -61,6 +62,10 @@ make test
 
 # emit protocol JSON lines
 ./build/vpad play --scenario examples/press_a.jsonl --backend jsonl
+
+# emit JSON lines with a simultaneous A/B + trigger swap
+./build/vpad play --scenario examples/press_a.jsonl --backend jsonl \
+  --remap 'A=B,B=A,LT=RT,RT=LT'
 
 # play in real time
 ./build/vpad play --scenario examples/demo.jsonl --backend dump --realtime
@@ -135,7 +140,7 @@ Trigger values are `0..255`; stick axes are `-32768..32767`. Button bits follow 
 ├── ARCHITECTURE.md              # repo layout, invariants, backend + security rules
 ├── CONTRIBUTING.md
 ├── config/scenario.schema.json  # machine-readable scenario schema
-├── docs/                        # architecture, backends, protocol, scenario spec
+├── docs/                        # architecture, backends, protocol, scenario spec, remapping
 ├── examples/                    # ready-to-run scenarios
 ├── include/vpad/                # public C headers
 ├── scripts/                     # helper scripts (check.sh, check-examples.sh, timeline_replay.py)
