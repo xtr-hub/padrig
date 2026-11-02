@@ -51,6 +51,11 @@ void vpad_scenario_free(vpad_scenario_t *scenario);
 /* Apply an event to a device. Sets *emit_update when the event changes input state. */
 void vpad_scenario_apply(const vpad_event_t *event, vpad_device_t *device, bool *emit_update);
 
+/* Format one event as a single canonical scenario JSON object (no newline).
+ * Returns the number of bytes written (excluding the NUL terminator), or -1
+ * on invalid input or truncation. */
+int vpad_event_format_json(const vpad_event_t *event, char *buf, size_t cap);
+
 #ifdef __cplusplus
 }
 #endif

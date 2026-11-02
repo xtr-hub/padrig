@@ -309,3 +309,54 @@ void vpad_scenario_apply(const vpad_event_t *event, vpad_device_t *device, bool 
     }
     if (emit_update) *emit_update = emit;
 }
+
+int vpad_event_format_json(const vpad_event_t *event, char *buf, size_t cap) {
+    if (!event || !buf || cap == 0) return -1;
+    buf[0] = '\0';
+    if (!isfinite(event->time_s) || event->time_s < 0.0) return -1;
+    if (event->index < 0 || event->index > 3) return -1;
+    int n = -1;
+    switch (event->type) {
+        case VPAD_EVENT_CONNECT:
+            n = snprintf(buf, cap, "{\"t\":%.9g,\"op\":\"connect\",\"index\":%d}",
+                         event->time_s, event->index);
+            break;
+        case VPAD_EVENT_DISCONNECT:
+            n = snprintf(buf, cap, "{\"t\":%.9g,\"op\":\"disconnect\",\"index\":%d}",
+                         event->time_s, event->index);
+            break;
+        case VPAD_EVENT_NEUTRAL:
+            n = snprintf(buf, cap, "{\"t\":%.9g,\"op\":\"neutral\"}", event->time_s);
+            break;
+        case VPAD_EVENT_PRESS:
+        case VPAD_EVENT_RELEASE:
+            if ((int)event->button < 0 || (int)event->button >= (int)VPAD_BUTTON_COUNT) return -1;
+            n = snprintf(buf, cap, "{\"t\":%.9g,\"op\":\"%s\",\"button\":\"%s\"}",
+                         event->time_s, event->type == VPAD_EVENT_PRESS ? "press" : "release",
+                         vpad_button_name(event->button));
+            break;
+        case VPAD_EVENT_BUTTON:
+            if ((int)event->button < 0 || (int)event->button >= (int)VPAD_BUTTON_COUNT) return -1;
+            n = snprintf(buf, cap, "{\"t\":%.9g,\"op\":\"button\",\"button\":\"%s\",\"pressed\":%s}",
+                         event->time_s, vpad_button_name(event->button),
+                         event->pressed ? "true" : "false");
+            break;
+        case VPAD_EVENT_TRIGGER:
+            n = snprintf(buf, cap, "{\"t\":%.9g,\"op\":\"trigger\",\"axis\":\"%s\",\"value\":%u}",
+                         event->time_s, event->right ? "RT" : "LT", (unsigned)event->trigger);
+            break;
+        case VPAD_EVENT_STICK:
+            if (!isfinite(event->x) || !isfinite(event->y) ||
+                event->x < -1.0 || event->x > 1.0 || event->y < -1.0 || event->y > 1.0) {
+                return -1;
+            }
+            n = snprintf(buf, cap, "{\"t\":%.9g,\"op\":\"stick\",\"stick\":\"%s\",\"x\":%.9g,\"y\":%.9g}",
+                         event->time_s, event->right ? "right" : "left", event->x, event->y);
+            break;
+    }
+    if (n < 0 || (size_t)n >= cap) {
+        buf[0] = '\0';
+        return -1;
+    }
+    return n;
+}
