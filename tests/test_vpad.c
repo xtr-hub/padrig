@@ -222,6 +222,191 @@ static void test_json(void) {
     CHECK(!vpad_state_equal(&dev.state, &other.state));
 }
 
+static void test_event_format_json(void) {
+    char buf[512];
+    vpad_event_t ev;
+    memset(&ev, 0, sizeof(ev));
+
+    ev.time_s = 0.100;
+    ev.type = VPAD_EVENT_CONNECT;
+    ev.index = 3;
+    CHECK(vpad_event_format_json(&ev, buf, sizeof(buf)) == (int)strlen(buf));
+    CHECK(strcmp(buf, "{\"t\":0.1,\"op\":\"connect\",\"index\":3}") == 0);
+
+    ev.time_s = 0.200;
+    ev.type = VPAD_EVENT_DISCONNECT;
+    ev.index = 2;
+    CHECK(vpad_event_format_json(&ev, buf, sizeof(buf)) > 0);
+    CHECK(strcmp(buf, "{\"t\":0.2,\"op\":\"disconnect\",\"index\":2}") == 0);
+
+    ev.time_s = 0.300;
+    ev.type = VPAD_EVENT_NEUTRAL;
+    CHECK(vpad_event_format_json(&ev, buf, sizeof(buf)) > 0);
+    CHECK(strcmp(buf, "{\"t\":0.3,\"op\":\"neutral\"}") == 0);
+
+    ev.time_s = 0.400;
+    ev.type = VPAD_EVENT_PRESS;
+    ev.button = VPAD_BUTTON_A;
+    CHECK(vpad_event_format_json(&ev, buf, sizeof(buf)) > 0);
+    CHECK(strcmp(buf, "{\"t\":0.4,\"op\":\"press\",\"button\":\"A\"}") == 0);
+
+    ev.time_s = 0.500;
+    ev.type = VPAD_EVENT_RELEASE;
+    ev.button = VPAD_BUTTON_B;
+    CHECK(vpad_event_format_json(&ev, buf, sizeof(buf)) > 0);
+    CHECK(strcmp(buf, "{\"t\":0.5,\"op\":\"release\",\"button\":\"B\"}") == 0);
+
+    ev.time_s = 0.600;
+    ev.type = VPAD_EVENT_BUTTON;
+    ev.button = VPAD_BUTTON_X;
+    ev.pressed = false;
+    CHECK(vpad_event_format_json(&ev, buf, sizeof(buf)) > 0);
+    CHECK(strcmp(buf, "{\"t\":0.6,\"op\":\"button\",\"button\":\"X\",\"pressed\":false}") == 0);
+    ev.pressed = true;
+    CHECK(vpad_event_format_json(&ev, buf, sizeof(buf)) > 0);
+    CHECK(strstr(buf, "\"pressed\":true") != NULL);
+
+    ev.time_s = 0.700;
+    ev.type = VPAD_EVENT_TRIGGER;
+    ev.right = false;
+    ev.trigger = 128;
+    CHECK(vpad_event_format_json(&ev, buf, sizeof(buf)) > 0);
+    CHECK(strcmp(buf, "{\"t\":0.7,\"op\":\"trigger\",\"axis\":\"LT\",\"value\":128}") == 0);
+    ev.right = true;
+    ev.trigger = 255;
+    CHECK(vpad_event_format_json(&ev, buf, sizeof(buf)) > 0);
+    CHECK(strcmp(buf, "{\"t\":0.7,\"op\":\"trigger\",\"axis\":\"RT\",\"value\":255}") == 0);
+
+    ev.time_s = 0.800;
+    ev.type = VPAD_EVENT_STICK;
+    ev.right = false;
+    ev.x = 0.75;
+    ev.y = -0.25;
+    CHECK(vpad_event_format_json(&ev, buf, sizeof(buf)) > 0);
+    CHECK(strcmp(buf, "{\"t\":0.8,\"op\":\"stick\",\"stick\":\"left\",\"x\":0.75,\"y\":-0.25}") == 0);
+    ev.right = true;
+    ev.x = -1.0;
+    ev.y = 1.0;
+    CHECK(vpad_event_format_json(&ev, buf, sizeof(buf)) > 0);
+    CHECK(strcmp(buf, "{\"t\":0.8,\"op\":\"stick\",\"stick\":\"right\",\"x\":-1,\"y\":1}") == 0);
+
+    /* Invalid or unrepresentable events fail without claiming success. */
+    char tiny[8];
+    CHECK(vpad_event_format_json(NULL, buf, sizeof(buf)) == -1);
+    CHECK(vpad_event_format_json(&ev, NULL, sizeof(buf)) == -1);
+    CHECK(vpad_event_format_json(&ev, buf, 0) == -1);
+    CHECK(vpad_event_format_json(&ev, tiny, sizeof(tiny)) == -1 && tiny[0] == '\0');
+    ev.time_s = -0.1;
+    CHECK(vpad_event_format_json(&ev, buf, sizeof(buf)) == -1);
+    ev.time_s = NAN;
+    CHECK(vpad_event_format_json(&ev, buf, sizeof(buf)) == -1);
+    ev.time_s = INFINITY;
+    CHECK(vpad_event_format_json(&ev, buf, sizeof(buf)) == -1);
+    ev.time_s = 0.0;
+    ev.index = 4;
+    CHECK(vpad_event_format_json(&ev, buf, sizeof(buf)) == -1);
+    ev.index = -1;
+    CHECK(vpad_event_format_json(&ev, buf, sizeof(buf)) == -1);
+    ev.index = 0;
+    ev.x = 1.5;
+    CHECK(vpad_event_format_json(&ev, buf, sizeof(buf)) == -1);
+    ev.x = NAN;
+    CHECK(vpad_event_format_json(&ev, buf, sizeof(buf)) == -1);
+    ev.x = 0.0;
+    ev.y = -1.5;
+    CHECK(vpad_event_format_json(&ev, buf, sizeof(buf)) == -1);
+    ev.x = 0.0;
+    ev.y = 0.0;
+    ev.type = VPAD_EVENT_PRESS;
+    ev.button = (vpad_button_t)99;
+    CHECK(vpad_event_format_json(&ev, buf, sizeof(buf)) == -1);
+    ev.type = (vpad_event_type_t)99;
+    CHECK(vpad_event_format_json(&ev, buf, sizeof(buf)) == -1);
+
+    /* Formatted events round-trip through the scenario loader. */
+    vpad_event_t events[10];
+    memset(events, 0, sizeof(events));
+    events[0].time_s = 0.0;
+    events[0].type = VPAD_EVENT_CONNECT;
+    events[0].index = 2;
+    events[1].time_s = 0.125;
+    events[1].type = VPAD_EVENT_NEUTRAL;
+    events[2].time_s = 0.25;
+    events[2].type = VPAD_EVENT_PRESS;
+    events[2].button = VPAD_BUTTON_A;
+    events[3].time_s = 0.5;
+    events[3].type = VPAD_EVENT_BUTTON;
+    events[3].button = VPAD_BUTTON_GUIDE;
+    events[3].pressed = false;
+    events[4].time_s = 0.75;
+    events[4].type = VPAD_EVENT_RELEASE;
+    events[4].button = VPAD_BUTTON_DPAD_DOWN;
+    events[5].time_s = 1.0;
+    events[5].type = VPAD_EVENT_TRIGGER;
+    events[5].right = false;
+    events[5].trigger = 128;
+    events[6].time_s = 1.25;
+    events[6].type = VPAD_EVENT_TRIGGER;
+    events[6].right = true;
+    events[6].trigger = 255;
+    events[7].time_s = 1.5;
+    events[7].type = VPAD_EVENT_STICK;
+    events[7].right = false;
+    events[7].x = -1.0;
+    events[7].y = 1.0;
+    events[8].time_s = 2.0;
+    events[8].type = VPAD_EVENT_STICK;
+    events[8].right = true;
+    events[8].x = 0.5;
+    events[8].y = -0.25;
+    events[9].time_s = 2.5;
+    events[9].type = VPAD_EVENT_DISCONNECT;
+    events[9].index = 3;
+
+    char jsonl[4096];
+    size_t len = 0;
+    jsonl[0] = '\0';
+    for (size_t i = 0; i < sizeof(events) / sizeof(events[0]); i++) {
+        char line[256];
+        int n = vpad_event_format_json(&events[i], line, sizeof(line));
+        CHECK(n > 0);
+        if (n <= 0) continue;
+        CHECK(len + (size_t)n + 2 < sizeof(jsonl));
+        if (len + (size_t)n + 2 >= sizeof(jsonl)) break;
+        memcpy(jsonl + len, line, (size_t)n);
+        len += (size_t)n;
+        jsonl[len++] = '\n';
+        jsonl[len] = '\0';
+    }
+
+    char path[256], err[512];
+    CHECK(make_temp_with(jsonl, path, sizeof(path)) == 0);
+    vpad_scenario_t sc;
+    CHECK(vpad_scenario_load(path, &sc, err, sizeof(err)));
+    unlink(path);
+    CHECK(sc.count == 10);
+    if (sc.count == 10) {
+        CHECK(sc.events[0].type == VPAD_EVENT_CONNECT && sc.events[0].index == 2);
+        CHECK(sc.events[1].type == VPAD_EVENT_NEUTRAL && fabs(sc.events[1].time_s - 0.125) < 1e-9);
+        CHECK(sc.events[2].type == VPAD_EVENT_PRESS && sc.events[2].button == VPAD_BUTTON_A);
+        CHECK(sc.events[3].type == VPAD_EVENT_BUTTON && sc.events[3].button == VPAD_BUTTON_GUIDE &&
+              !sc.events[3].pressed);
+        CHECK(sc.events[4].type == VPAD_EVENT_RELEASE &&
+              sc.events[4].button == VPAD_BUTTON_DPAD_DOWN);
+        CHECK(sc.events[5].type == VPAD_EVENT_TRIGGER && !sc.events[5].right &&
+              sc.events[5].trigger == 128);
+        CHECK(sc.events[6].type == VPAD_EVENT_TRIGGER && sc.events[6].right &&
+              sc.events[6].trigger == 255);
+        CHECK(sc.events[7].type == VPAD_EVENT_STICK && !sc.events[7].right &&
+              sc.events[7].x == -1.0 && sc.events[7].y == 1.0);
+        CHECK(sc.events[8].type == VPAD_EVENT_STICK && sc.events[8].right &&
+              sc.events[8].x == 0.5 && sc.events[8].y == -0.25);
+        CHECK(sc.events[9].type == VPAD_EVENT_DISCONNECT && sc.events[9].index == 3);
+        CHECK(fabs(sc.events[9].time_s - 2.5) < 1e-9);
+    }
+    vpad_scenario_free(&sc);
+}
+
 static void test_scenario_load_examples(void) {
     vpad_scenario_t sc;
     char err[512];
@@ -578,6 +763,7 @@ int main(void) {
     test_device_state();
     test_axis_conversion();
     test_json();
+    test_event_format_json();
     test_scenario_load_examples();
     test_scenario_errors();
     test_scenario_apply();

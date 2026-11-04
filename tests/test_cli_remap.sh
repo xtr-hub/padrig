@@ -1,0 +1,115 @@
+#!/bin/sh
+# CLI regression tests for --remap-file and `vpad remap`.
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$ROOT"
+vpad=${1:-./build/vpad}
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/vpad_cli_remap.XXXXXX")
+trap 'rm -rf "$tmp"' 0 1 2 15
+
+fail() {
+    echo "test_cli_remap: $*" >&2
+    exit 1
+}
+
+expect_rc() {
+    want=$1
+    shift
+    set +e
+    "$@" >"$tmp/stdout" 2>"$tmp/stderr"
+    got=$?
+    set -e
+    [ "$got" -eq "$want" ] || fail "expected exit $want, got $got: $*"
+}
+
+# Bundled remap file works with validate, play, demo, and remap.
+"$vpad" validate --scenario examples/press_a.jsonl \
+    --remap-file examples/switch_layout.remap --quiet
+"$vpad" play --scenario examples/press_a.jsonl --backend jsonl \
+    --remap-file examples/switch_layout.remap --quiet >"$tmp/play.jsonl"
+grep -q '"buttons":8192' "$tmp/play.jsonl" ||
+    fail "A/B swap via --remap-file was not applied by play"
+"$vpad" demo --backend null --remap-file examples/switch_layout.remap --quiet
+
+# Comments, blank lines, inline commas, and whitespace all parse from a remap file.
+cat >"$tmp/map.remap" <<'EOF'
+# comment line
+
+A=B, B=A    # inline comment
+  X=Y
+Y=X
+LT=RT,RT=LT
+EOF
+"$vpad" validate --scenario examples/press_a.jsonl \
+    --remap-file "$tmp/map.remap" --quiet
+
+# `vpad remap` writes canonical JSONL to stdout.
+"$vpad" remap --scenario examples/press_a.jsonl --remap 'A=B,B=A' \
+    --quiet >"$tmp/remapped_stdout.jsonl"
+[ "$(wc -l <"$tmp/remapped_stdout.jsonl" | tr -d ' ')" -eq 8 ] ||
+    fail "vpad remap stdout line count"
+grep -q '^{"t":0.1,"op":"press","button":"B"}$' "$tmp/remapped_stdout.jsonl" ||
+    fail "vpad remap did not rewrite press A to press B"
+grep -q '^{"t":0.100,"op":"press"' "$tmp/remapped_stdout.jsonl" &&
+    fail "vpad remap did not canonicalize timestamps"
+
+# Mapping with `vpad remap --remap-file` then playing the result is equivalent
+# to playing the original scenario with `--remap-file` directly.
+"$vpad" remap --scenario examples/demo.jsonl \
+    --remap-file examples/switch_layout.remap --output "$tmp/demo_mapped.jsonl" --quiet
+"$vpad" validate --scenario "$tmp/demo_mapped.jsonl" --quiet
+"$vpad" play --scenario examples/demo.jsonl --backend jsonl \
+    --remap-file examples/switch_layout.remap --quiet >"$tmp/direct.jsonl"
+"$vpad" play --scenario "$tmp/demo_mapped.jsonl" --backend jsonl \
+    --quiet >"$tmp/via_file.jsonl"
+cmp -s "$tmp/direct.jsonl" "$tmp/via_file.jsonl" ||
+    fail "remap-then-play differs from direct play --remap-file"
+
+# `--output -` explicitly selects stdout; stderr summary is suppressed by --quiet.
+"$vpad" remap --scenario examples/press_a.jsonl --remap 'A=B,B=A' \
+    --output - --quiet >"$tmp/dash.jsonl" 2>"$tmp/dash.err"
+[ ! -s "$tmp/dash.err" ] || fail "--quiet still wrote a summary to stderr"
+cmp -s "$tmp/dash.jsonl" "$tmp/remapped_stdout.jsonl" ||
+    fail "--output - differs from default stdout output"
+
+# In-place remapping is safe: the scenario is fully loaded before output opens.
+cp examples/press_a.jsonl "$tmp/inplace.jsonl"
+"$vpad" remap --scenario "$tmp/inplace.jsonl" --remap 'A=B,B=A' \
+    --output "$tmp/inplace.jsonl" --quiet
+grep -q '"button":"B"' "$tmp/inplace.jsonl" || fail "in-place remap did not rewrite input"
+
+# Usage and configuration errors.
+expect_rc 2 "$vpad" remap --scenario examples/press_a.jsonl --quiet
+grep -q 'requires --remap' "$tmp/stderr" || fail "missing remap diagnostic"
+
+expect_rc 2 "$vpad" remap --scenario examples/press_a.jsonl --remap 'A=B,B=A' \
+    --remap-file examples/switch_layout.remap --quiet
+grep -q 'use either --remap SPEC or --remap-file' "$tmp/stderr" ||
+    fail "conflicting remap options diagnostic"
+
+printf 'A=B\n' >"$tmp/invalid.remap"
+expect_rc 2 "$vpad" validate --scenario examples/press_a.jsonl \
+    --remap-file "$tmp/invalid.remap" --quiet
+grep -q 'invalid --remap-file' "$tmp/stderr" || fail "invalid remap file diagnostic"
+grep -q 'not one-to-one' "$tmp/stderr" || fail "invalid remap file reason"
+
+expect_rc 2 "$vpad" validate --scenario examples/press_a.jsonl \
+    --remap-file "$tmp/no_such.remap" --quiet
+grep -q 'cannot open' "$tmp/stderr" || fail "missing remap file diagnostic"
+
+printf '# only comments\n\n' >"$tmp/empty.remap"
+expect_rc 2 "$vpad" validate --scenario examples/press_a.jsonl \
+    --remap-file "$tmp/empty.remap" --quiet
+grep -q 'empty remap specification' "$tmp/stderr" || fail "empty remap file diagnostic"
+
+# A failing remap run must not truncate an existing output file.
+printf 'keep\n' >"$tmp/keep.jsonl"
+expect_rc 1 "$vpad" remap --scenario "$tmp/missing.jsonl" --remap 'A=B,B=A' \
+    --output "$tmp/keep.jsonl" --quiet
+[ "$(cat "$tmp/keep.jsonl")" = "keep" ] || fail "existing output was truncated on error"
+
+expect_rc 1 "$vpad" remap --scenario examples/press_a.jsonl --remap 'A=B,B=A' \
+    --output "$tmp/no_dir/out.jsonl" --quiet
+grep -q 'cannot open' "$tmp/stderr" || fail "unwritable output diagnostic"
+
+echo "test_cli_remap: ok"
