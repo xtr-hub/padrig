@@ -25,7 +25,7 @@ The same scenario can drive a dry-run trace in CI, a UDP test harness on another
 - Xbox-style layout: A/B/X/Y, bumpers, triggers, sticks, D-pad, Back/Start/Guide/L3/R3.
 - XInput-compatible button bitmask (`A=0x1000`, `B=0x2000`, `X=0x4000`, `Y=0x8000`, …).
 - JSONL scenario format with timestamps and validation.
-- Simultaneous one-to-one control remapping via `--remap` (e.g. `A=B,B=A,LT=RT,RT=LT`) on `play`, `demo`, and `validate`; see [docs/remapping.md](docs/remapping.md).
+- Simultaneous one-to-one control remapping via `--remap SPEC` or `--remap-file PATH` on `validate`, `play`, `demo`, and `remap` (e.g. `A=B,B=A,LT=RT,RT=LT`), plus `vpad remap` to write canonical mapped JSONL; see [docs/remapping.md](docs/remapping.md).
 - Backends:
   - `dump` — human-readable trace
   - `jsonl` — newline-delimited protocol JSON (`gpd_connect` / `gpd_update` / `gpd_disconnect`)
@@ -34,7 +34,7 @@ The same scenario can drive a dry-run trace in CI, a UDP test harness on another
   - `ojd` — on macOS, publish a real virtual Xbox-style gamepad through a running OpenJoystickDriver endpoint (no vpad entitlement; token via `VPAD_OJD_TOKEN`)
   - `iohid` — experimental direct `IOHIDUserDevice` virtual gamepad (macOS; requires restricted Apple entitlement, fails closed otherwise)
   - `null` — no-op sink
-- Built-in `demo`, `validate`, `play`, `backends`, and `doctor` commands.
+- Built-in `demo`, `validate`, `remap`, `play`, `backends`, and `doctor` commands.
 - `scripts/timeline_replay.py` — optional Python 3 stdlib helper that flattens a
   scenario into a timed synthetic input timeline (file, stdout, or FIFO). See
   [docs/synthetic-replay.md](docs/synthetic-replay.md).
@@ -66,6 +66,14 @@ make test
 # emit JSON lines with a simultaneous A/B + trigger swap
 ./build/vpad play --scenario examples/press_a.jsonl --backend jsonl \
   --remap 'A=B,B=A,LT=RT,RT=LT'
+
+# apply the bundled Switch-style layout swap from a remap file
+./build/vpad play --scenario examples/demo.jsonl --backend dump \
+  --remap-file examples/switch_layout.remap
+
+# write a canonical remapped scenario for another tool
+./build/vpad remap --scenario examples/demo.jsonl \
+  --remap-file examples/switch_layout.remap --output demo_remapped.jsonl
 
 # play in real time
 ./build/vpad play --scenario examples/demo.jsonl --backend dump --realtime
@@ -119,6 +127,7 @@ See [docs/scenario-format.md](docs/scenario-format.md) and [`config/scenario.sch
 Ready-to-run examples: `examples/press_a.jsonl` (minimal), `examples/demo.jsonl`
 (tour), `examples/synthetic_gates.jsonl` (full synthetic input sweep), and
 `examples/gate_matrix.jsonl` (deterministic per-gate injection matrix).
+`examples/switch_layout.remap` is a sample remap file for `--remap-file`.
 
 ## Wire JSON
 
@@ -141,14 +150,14 @@ Trigger values are `0..255`; stick axes are `-32768..32767`. Button bits follow 
 ├── CONTRIBUTING.md
 ├── config/scenario.schema.json  # machine-readable scenario schema
 ├── docs/                        # architecture, backends, protocol, scenario spec, remapping
-├── examples/                    # ready-to-run scenarios
+├── examples/                    # ready-to-run scenarios and switch_layout.remap
 ├── include/vpad/                # public C headers
 ├── scripts/                     # helper scripts (check.sh, check-examples.sh, timeline_replay.py)
 ├── src/
-│   ├── core/                    # gamepad state machine + scenario loader
+│   ├── core/                    # gamepad state machine + scenario loader/remap
 │   ├── backends/                # dump, jsonl, udp, inject, ojd, iohid, null, registry
 │   └── cli/                     # vpad command-line tool
-├── tests/                       # dependency-free C test suite
+├── tests/                       # dependency-free C tests + remap CLI test
 ├── Makefile
 └── LICENSE
 ```

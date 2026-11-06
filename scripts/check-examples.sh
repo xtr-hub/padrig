@@ -12,4 +12,8 @@ for f in examples/*.jsonl; do
 done
 ./build/vpad demo --backend null --quiet >/dev/null
 ./build/vpad backends >/dev/null
+./build/vpad validate --scenario examples/press_a.jsonl \
+    --remap-file examples/switch_layout.remap --quiet
+./build/vpad remap --scenario examples/press_a.jsonl \
+    --remap-file examples/switch_layout.remap --quiet >/dev/null
 echo "examples ok: gate_matrix=$count lines"
