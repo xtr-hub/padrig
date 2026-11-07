@@ -1,0 +1,7 @@
+# Example remap file: swap Nintendo-style face buttons and triggers to Xbox positions.
+# One or more SRC=DST pairs per line; commas are optional; blank lines and # comments are ignored.
+# Mappings are simultaneous, so swaps list both directions.
+
+A=B, B=A
+X=Y, Y=X
+LT=RT, RT=LT

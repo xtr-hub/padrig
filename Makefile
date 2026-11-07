@@ -56,12 +56,15 @@ $(OBJ_DIR)/tests/%.o: tests/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c -o $@ $<
 
-test: $(BUILD_DIR)/test_vpad
+test: $(BUILD_DIR)/vpad $(BUILD_DIR)/test_vpad
 	./$(BUILD_DIR)/test_vpad
 	./$(BUILD_DIR)/vpad validate --scenario examples/press_a.jsonl
 	./$(BUILD_DIR)/vpad play --scenario examples/press_a.jsonl --backend dump --quiet
 	./$(BUILD_DIR)/vpad validate --scenario examples/press_a.jsonl --remap 'A=B,B=A,LT=RT,RT=LT' --quiet
+	./$(BUILD_DIR)/vpad validate --scenario examples/press_a.jsonl --remap-file examples/switch_layout.remap --quiet
 	./$(BUILD_DIR)/vpad play --scenario examples/press_a.jsonl --backend jsonl --remap 'A=B,B=A' --quiet | grep -q '"buttons":8192'
+	./$(BUILD_DIR)/vpad play --scenario examples/press_a.jsonl --backend jsonl --remap-file examples/switch_layout.remap --quiet | grep -q '"buttons":8192'
+	sh tests/test_cli_remap.sh ./$(BUILD_DIR)/vpad
 	./$(BUILD_DIR)/vpad validate --scenario examples/synthetic_gates.jsonl
 	./$(BUILD_DIR)/vpad play --scenario examples/synthetic_gates.jsonl --backend jsonl --quiet > /dev/null
 	@if command -v python3 >/dev/null 2>&1; then \
