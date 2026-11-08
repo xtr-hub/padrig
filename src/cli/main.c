@@ -7,6 +7,9 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <limits.h>
+#include <math.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,6 +17,20 @@
 #include <time.h>
 
 #define VPAD_VERSION "0.1.0"
+
+typedef struct {
+    int realtime;
+    double speed;
+    int quiet;
+    unsigned repeat; /* total passes when loop is 0 */
+    int loop;        /* repeat until SIGINT/SIGTERM */
+} play_options_t;
+
+static volatile sig_atomic_t g_stop_signal = 0;
+
+static void on_stop_signal(int sig) {
+    g_stop_signal = sig;
+}
 
 static void usage(FILE *out) {
     fprintf(out,
@@ -23,10 +40,19 @@ static void usage(FILE *out) {
         "  vpad backends\n"
         "  vpad validate --scenario PATH [--remap SPEC | --remap-file PATH] [--quiet]\n"
         "  vpad remap --scenario PATH (--remap SPEC | --remap-file PATH) [--output PATH] [--quiet]\n"
-        "  vpad play --scenario PATH [--backend SPEC] [--remap SPEC | --remap-file PATH] [--realtime] [--speed F] [--quiet]\n"
-        "  vpad demo [--backend SPEC] [--remap SPEC | --remap-file PATH] [--realtime] [--speed F] [--quiet]\n"
+        "  vpad play --scenario PATH [--backend SPEC] [--remap SPEC | --remap-file PATH]\n"
+        "            [--realtime] [--speed F] [--repeat N | --loop] [--quiet]\n"
+        "  vpad demo [--backend SPEC] [--remap SPEC | --remap-file PATH]\n"
+        "            [--realtime] [--speed F] [--repeat N | --loop] [--quiet]\n"
         "  vpad doctor\n"
         "  vpad version\n"
+        "\n"
+        "Playback control:\n"
+        "  --realtime paces events by scenario timestamps; --speed F scales that clock.\n"
+        "  --repeat N replays the whole scenario N times; --loop repeats it until\n"
+        "  SIGINT/SIGTERM (Ctrl-C), then closes the backend cleanly. Repeated passes\n"
+        "  continue timestamps from the previous pass; --loop requires a scenario\n"
+        "  with a positive duration.\n"
         "\n"
         "Control remapping (--remap / --remap-file):\n"
         "  SPEC is comma-separated SRC=DST pairs forming a one-to-one permutation,\n"
@@ -52,6 +78,7 @@ static void sleep_until(const struct timespec *start, double target_s) {
     int64_t start_ns = (int64_t)start->tv_sec * 1000000000LL + (int64_t)start->tv_nsec;
     int64_t target_ns = start_ns + (int64_t)(target_s * 1e9);
     for (;;) {
+        if (g_stop_signal) break;
         struct timespec now;
         clock_gettime(CLOCK_MONOTONIC, &now);
         int64_t now_ns = (int64_t)now.tv_sec * 1000000000LL + (int64_t)now.tv_nsec;
@@ -126,6 +153,23 @@ static char *read_remap_file(const char *path, char *err, size_t errcap) {
         return NULL;
     }
     return buf;
+}
+
+static int parse_positive_uint(const char *s, unsigned *out) {
+    if (!s || !*s) return 0;
+    for (const char *p = s; *p; ++p) {
+        if (*p < '0' || *p > '9') return 0;
+    }
+    errno = 0;
+    char *end = NULL;
+    unsigned long value = strtoul(s, &end, 10);
+    if (errno == ERANGE || !end || *end != '\0' || value == 0 || value > UINT_MAX) return 0;
+    *out = (unsigned)value;
+    return 1;
+}
+
+static int scenario_has_duration(const vpad_scenario_t *sc) {
+    return sc && sc->count > 0 && sc->events[sc->count - 1].time_s > 0.0;
 }
 
 static int load_remap_config(const char *spec, const char *file, vpad_remap_t *remap,
@@ -209,70 +253,110 @@ static int cmd_validate(int argc, char **argv) {
 }
 
 static int play_loaded(const vpad_scenario_t *sc, const char *backend_spec,
-                       const vpad_remap_t *remap,
-                       int realtime, double speed, int quiet) {
+                       const vpad_remap_t *remap, const play_options_t *opts) {
     char err[512];
     vpad_backend_t *backend = vpad_backend_open(backend_spec, err, sizeof(err));
     if (!backend) {
         fprintf(stderr, "vpad: %s\n", err);
         return 1;
     }
+
+    struct sigaction sa, old_int, old_term;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = on_stop_signal;
+    sigemptyset(&sa.sa_mask);
+    g_stop_signal = 0;
+    int saved_int = sigaction(SIGINT, &sa, &old_int) == 0;
+    int saved_term = sigaction(SIGTERM, &sa, &old_term) == 0;
+
     vpad_device_t dev;
     vpad_device_init(&dev, 0);
     struct timespec start;
     clock_gettime(CLOCK_MONOTONIC, &start);
 
-    unsigned updates = 0, edges = 0;
+    double duration = scenario_has_duration(sc) ? sc->events[sc->count - 1].time_s : 0.0;
+    double base = 0.0;
+    unsigned updates = 0, edges = 0, passes = 0;
+    size_t processed = 0;
     int rc = 0;
-    for (size_t i = 0; i < sc->count; i++) {
-        vpad_event_t mapped = sc->events[i];
-        if (remap && !vpad_remap_apply_event(remap, &mapped)) {
-            fprintf(stderr, "vpad: remap failed at t=%.3fs (event #%zu)\n",
-                    mapped.time_s, i + 1);
-            rc = 1;
-            break;
-        }
-        const vpad_event_t *ev = &mapped;
-        if (realtime) sleep_until(&start, ev->time_s / speed);
-        bool emit_update = false;
-        vpad_scenario_apply(ev, &dev, &emit_update);
-        int brc = 0;
-        switch (ev->type) {
-            case VPAD_EVENT_CONNECT:
-                brc = vpad_backend_connect(backend, ev->time_s, &dev);
+    for (unsigned pass = 0; opts->loop || pass < opts->repeat; pass++) {
+        if (g_stop_signal) break;
+        for (size_t i = 0; i < sc->count; i++) {
+            if (g_stop_signal) break;
+            vpad_event_t mapped = sc->events[i];
+            if (remap && !vpad_remap_apply_event(remap, &mapped)) {
+                fprintf(stderr, "vpad: remap failed at t=%.3fs (event #%zu)\n",
+                        base + mapped.time_s, i + 1);
+                rc = 1;
                 break;
-            case VPAD_EVENT_DISCONNECT:
-                brc = vpad_backend_disconnect(backend, ev->time_s, &dev);
+            }
+            mapped.time_s += base;
+            const vpad_event_t *ev = &mapped;
+            if (opts->realtime) {
+                sleep_until(&start, ev->time_s / opts->speed);
+                if (g_stop_signal) break;
+            }
+            bool emit_update = false;
+            vpad_scenario_apply(ev, &dev, &emit_update);
+            int brc = 0;
+            switch (ev->type) {
+                case VPAD_EVENT_CONNECT:
+                    brc = vpad_backend_connect(backend, ev->time_s, &dev);
+                    break;
+                case VPAD_EVENT_DISCONNECT:
+                    brc = vpad_backend_disconnect(backend, ev->time_s, &dev);
+                    break;
+                case VPAD_EVENT_PRESS:
+                case VPAD_EVENT_RELEASE:
+                case VPAD_EVENT_BUTTON:
+                case VPAD_EVENT_TRIGGER:
+                case VPAD_EVENT_STICK:
+                case VPAD_EVENT_NEUTRAL:
+                    if (emit_update && dev.connected) {
+                        brc = vpad_backend_update(backend, ev->time_s, &dev);
+                        updates++;
+                    }
+                    if (ev->type == VPAD_EVENT_PRESS || ev->type == VPAD_EVENT_RELEASE ||
+                        ev->type == VPAD_EVENT_BUTTON) {
+                        edges++;
+                    }
+                    break;
+            }
+            processed++;
+            if (brc != 0) {
+                fprintf(stderr, "vpad: backend \"%s\" failed at t=%.3fs (event #%zu)\n",
+                        backend_spec, ev->time_s, i + 1);
+                rc = 1;
                 break;
-            case VPAD_EVENT_PRESS:
-            case VPAD_EVENT_RELEASE:
-            case VPAD_EVENT_BUTTON:
-            case VPAD_EVENT_TRIGGER:
-            case VPAD_EVENT_STICK:
-            case VPAD_EVENT_NEUTRAL:
-                if (emit_update && dev.connected) {
-                    brc = vpad_backend_update(backend, ev->time_s, &dev);
-                    updates++;
-                }
-                if (ev->type == VPAD_EVENT_PRESS || ev->type == VPAD_EVENT_RELEASE ||
-                    ev->type == VPAD_EVENT_BUTTON) {
-                    edges++;
-                }
-                break;
+            }
         }
-        if (brc != 0) {
-            fprintf(stderr, "vpad: backend \"%s\" failed at t=%.3fs (event #%zu)\n",
-                    backend_spec, ev->time_s, i + 1);
-            rc = 1;
-            break;
-        }
+        if (rc != 0 || g_stop_signal) break;
+        passes++;
+        base += duration;
     }
+
     vpad_backend_close(backend);
-    if (!quiet) {
-        fprintf(stderr, "vpad: played %zu events (%u updates, %u button edges) via %s\n",
-                sc->count, updates, edges, backend_spec);
+    int stop_sig = (int)g_stop_signal;
+    if (saved_int) sigaction(SIGINT, &old_int, NULL);
+    if (saved_term) sigaction(SIGTERM, &old_term, NULL);
+    g_stop_signal = 0;
+
+    if (!opts->quiet) {
+        if (rc == 0 && stop_sig != 0) {
+            fprintf(stderr,
+                    "vpad: stopped after %u passes (%zu events, %u updates, %u button edges) via %s\n",
+                    passes, processed, updates, edges, backend_spec);
+        } else if (passes > 1) {
+            fprintf(stderr,
+                    "vpad: played %zu events in %u passes (%u updates, %u button edges) via %s\n",
+                    processed, passes, updates, edges, backend_spec);
+        } else {
+            fprintf(stderr, "vpad: played %zu events (%u updates, %u button edges) via %s\n",
+                    processed, updates, edges, backend_spec);
+        }
     }
-    return rc;
+    if (rc != 0) return rc;
+    return stop_sig ? 128 + stop_sig : 0;
 }
 
 static int cmd_play(int argc, char **argv) {
@@ -280,8 +364,8 @@ static int cmd_play(int argc, char **argv) {
     const char *backend_spec = "dump";
     const char *remap_spec = NULL;
     const char *remap_file = NULL;
-    int realtime = 0, quiet = 0;
-    double speed = 1.0;
+    play_options_t opts = {0, 1.0, 0, 1, 0};
+    int repeat_given = 0;
     for (int i = 0; i < argc; i++) {
         const char *v = opt_value(argc, argv, &i, "--scenario");
         if (v) { path = v; continue; }
@@ -294,16 +378,30 @@ static int cmd_play(int argc, char **argv) {
         v = opt_value(argc, argv, &i, "--speed");
         if (v) {
             char *end = NULL;
-            speed = strtod(v, &end);
-            if (!end || end == v || *end || speed <= 0.0) {
-                fprintf(stderr, "vpad: invalid --speed \"%s\" (must be > 0)\n", v);
+            opts.speed = strtod(v, &end);
+            if (!end || end == v || *end || !isfinite(opts.speed) || opts.speed <= 0.0) {
+                fprintf(stderr, "vpad: invalid --speed \"%s\" (must be > 0 and finite)\n", v);
                 return 2;
             }
             continue;
         }
-        if (strcmp(argv[i], "--realtime") == 0) { realtime = 1; continue; }
-        if (strcmp(argv[i], "--quiet") == 0) { quiet = 1; continue; }
+        v = opt_value(argc, argv, &i, "--repeat");
+        if (v) {
+            if (!parse_positive_uint(v, &opts.repeat)) {
+                fprintf(stderr, "vpad: invalid --repeat \"%s\" (must be an integer >= 1)\n", v);
+                return 2;
+            }
+            repeat_given = 1;
+            continue;
+        }
+        if (strcmp(argv[i], "--realtime") == 0) { opts.realtime = 1; continue; }
+        if (strcmp(argv[i], "--loop") == 0) { opts.loop = 1; continue; }
+        if (strcmp(argv[i], "--quiet") == 0) { opts.quiet = 1; continue; }
         fprintf(stderr, "vpad: play: unknown argument \"%s\"\n", argv[i]);
+        return 2;
+    }
+    if (opts.loop && repeat_given) {
+        fprintf(stderr, "vpad: use either --repeat N or --loop, not both\n");
         return 2;
     }
     if (!path) {
@@ -320,8 +418,12 @@ static int cmd_play(int argc, char **argv) {
         fprintf(stderr, "vpad: %s\n", err);
         return 1;
     }
-    int rc = play_loaded(&sc, backend_spec, has_remap ? &remap : NULL,
-                         realtime, speed, quiet);
+    if (opts.loop && !scenario_has_duration(&sc)) {
+        fprintf(stderr, "vpad: --loop requires a scenario with a positive duration\n");
+        vpad_scenario_free(&sc);
+        return 2;
+    }
+    int rc = play_loaded(&sc, backend_spec, has_remap ? &remap : NULL, &opts);
     vpad_scenario_free(&sc);
     return rc;
 }
@@ -347,8 +449,8 @@ static int cmd_demo(int argc, char **argv) {
     const char *backend_spec = "dump";
     const char *remap_spec = NULL;
     const char *remap_file = NULL;
-    int realtime = 0, quiet = 0;
-    double speed = 1.0;
+    play_options_t opts = {0, 1.0, 0, 1, 0};
+    int repeat_given = 0;
     for (int i = 0; i < argc; i++) {
         const char *v = opt_value(argc, argv, &i, "--backend");
         if (v) { backend_spec = v; continue; }
@@ -359,16 +461,30 @@ static int cmd_demo(int argc, char **argv) {
         v = opt_value(argc, argv, &i, "--speed");
         if (v) {
             char *end = NULL;
-            speed = strtod(v, &end);
-            if (!end || end == v || *end || speed <= 0.0) {
-                fprintf(stderr, "vpad: invalid --speed \"%s\" (must be > 0)\n", v);
+            opts.speed = strtod(v, &end);
+            if (!end || end == v || *end || !isfinite(opts.speed) || opts.speed <= 0.0) {
+                fprintf(stderr, "vpad: invalid --speed \"%s\" (must be > 0 and finite)\n", v);
                 return 2;
             }
             continue;
         }
-        if (strcmp(argv[i], "--realtime") == 0) { realtime = 1; continue; }
-        if (strcmp(argv[i], "--quiet") == 0) { quiet = 1; continue; }
+        v = opt_value(argc, argv, &i, "--repeat");
+        if (v) {
+            if (!parse_positive_uint(v, &opts.repeat)) {
+                fprintf(stderr, "vpad: invalid --repeat \"%s\" (must be an integer >= 1)\n", v);
+                return 2;
+            }
+            repeat_given = 1;
+            continue;
+        }
+        if (strcmp(argv[i], "--realtime") == 0) { opts.realtime = 1; continue; }
+        if (strcmp(argv[i], "--loop") == 0) { opts.loop = 1; continue; }
+        if (strcmp(argv[i], "--quiet") == 0) { opts.quiet = 1; continue; }
         fprintf(stderr, "vpad: demo: unknown argument \"%s\"\n", argv[i]);
+        return 2;
+    }
+    if (opts.loop && repeat_given) {
+        fprintf(stderr, "vpad: use either --repeat N or --loop, not both\n");
         return 2;
     }
     vpad_remap_t remap;
@@ -391,8 +507,7 @@ static int cmd_demo(int argc, char **argv) {
         vpad_scenario_free(&sc);
         return 1;
     }
-    int rc = play_loaded(&sc, backend_spec, has_remap ? &remap : NULL,
-                         realtime, speed, quiet);
+    int rc = play_loaded(&sc, backend_spec, has_remap ? &remap : NULL, &opts);
     vpad_scenario_free(&sc);
     return rc;
 }
