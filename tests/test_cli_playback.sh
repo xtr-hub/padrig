@@ -1,0 +1,160 @@
+#!/bin/sh
+# CLI regression tests for --repeat and --loop playback.
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$ROOT"
+vpad=${1:-./build/vpad}
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/vpad_cli_playback.XXXXXX")
+loop_pid=
+term_pid=
+cleanup() {
+    for p in "$loop_pid" "$term_pid"; do
+        [ -n "$p" ] && kill -TERM "$p" 2>/dev/null || true
+    done
+    rm -rf "$tmp"
+}
+trap cleanup 0 1 2 15
+
+fail() {
+    echo "test_cli_playback: $*" >&2
+    exit 1
+}
+
+expect_rc() {
+    want=$1
+    shift
+    set +e
+    "$@" >"$tmp/stdout" 2>"$tmp/stderr"
+    got=$?
+    set -e
+    [ "$got" -eq "$want" ] || fail "expected exit $want, got $got: $*"
+}
+
+# --repeat N replays the whole scenario, including wire-level connect/disconnect.
+"$vpad" play --scenario examples/press_a.jsonl --backend jsonl \
+    --repeat 3 --quiet >"$tmp/repeat.jsonl"
+[ "$(wc -l <"$tmp/repeat.jsonl" | tr -d ' ')" -eq 24 ] ||
+    fail "repeat 3 jsonl line count"
+[ "$(grep -c '"action":"gpd_connect"' "$tmp/repeat.jsonl")" -eq 3 ] ||
+    fail "repeat 3 connect count"
+[ "$(grep -c '"action":"gpd_disconnect"' "$tmp/repeat.jsonl")" -eq 3 ] ||
+    fail "repeat 3 disconnect count"
+
+# Timestamps continue across passes instead of restarting at zero.
+"$vpad" play --scenario examples/press_a.jsonl --backend dump \
+    --repeat 2 --quiet >"$tmp/repeat.dump"
+[ "$(grep -c '] connect index=0$' "$tmp/repeat.dump")" -eq 2 ] ||
+    fail "repeat 2 dump connect count"
+grep -q '^\[  0.600s\] disconnect index=0' "$tmp/repeat.dump" ||
+    fail "first pass disconnect timestamp"
+grep -q '^\[  0.700s\] update  index=0 buttons=0x1000' "$tmp/repeat.dump" ||
+    fail "second pass timestamps did not continue"
+grep -q '^\[  1.200s\] disconnect index=0' "$tmp/repeat.dump" ||
+    fail "second pass disconnect timestamp"
+
+# Remapping is applied on every repeated pass.
+"$vpad" play --scenario examples/press_a.jsonl --backend jsonl \
+    --repeat 2 --remap 'A=B,B=A' --quiet >"$tmp/repeat_remap.jsonl"
+[ "$(grep -c '"buttons":8192' "$tmp/repeat_remap.jsonl")" -eq 2 ] ||
+    fail "repeat 2 remapped press count"
+
+# Built-in demo supports repeat and reports the pass count.
+"$vpad" demo --backend null --repeat 2 >"$tmp/demo.stdout" 2>"$tmp/demo.stderr"
+grep -q 'played 16 events in 2 passes' "$tmp/demo.stderr" ||
+    fail "demo repeat summary"
+
+# Invalid repeat values and conflicting options.
+expect_rc 2 "$vpad" play --scenario examples/press_a.jsonl --repeat 0 --quiet
+grep -q 'invalid --repeat' "$tmp/stderr" || fail "repeat 0 diagnostic"
+expect_rc 2 "$vpad" play --scenario examples/press_a.jsonl --repeat -1 --quiet
+grep -q 'invalid --repeat' "$tmp/stderr" || fail "negative repeat diagnostic"
+expect_rc 2 "$vpad" play --scenario examples/press_a.jsonl --repeat abc --quiet
+grep -q 'invalid --repeat' "$tmp/stderr" || fail "non-numeric repeat diagnostic"
+expect_rc 2 "$vpad" play --scenario examples/press_a.jsonl --repeat 2x --quiet
+grep -q 'invalid --repeat' "$tmp/stderr" || fail "trailing repeat diagnostic"
+expect_rc 2 "$vpad" play --scenario examples/press_a.jsonl --repeat 2 --loop --quiet
+grep -q 'use either --repeat N or --loop' "$tmp/stderr" ||
+    fail "repeat/loop conflict diagnostic"
+expect_rc 2 "$vpad" demo --backend null --repeat 2 --loop --quiet
+grep -q 'use either --repeat N or --loop' "$tmp/stderr" ||
+    fail "demo repeat/loop conflict diagnostic"
+
+# Non-finite or non-positive speed values are rejected rather than producing NaN pacing.
+expect_rc 2 "$vpad" play --scenario examples/press_a.jsonl --backend null --speed nan
+grep -q 'invalid --speed' "$tmp/stderr" || fail "nan speed diagnostic"
+expect_rc 2 "$vpad" play --scenario examples/press_a.jsonl --backend null --speed inf
+grep -q 'invalid --speed' "$tmp/stderr" || fail "infinite speed diagnostic"
+expect_rc 2 "$vpad" demo --backend null --speed 0 --quiet
+grep -q 'invalid --speed' "$tmp/stderr" || fail "zero speed diagnostic"
+
+# --loop needs a positive-duration scenario so it cannot spin at t=0.
+printf '{"t":0,"op":"connect","index":0}\n{"t":0,"op":"neutral"}\n' >"$tmp/zero.jsonl"
+expect_rc 2 "$vpad" play --scenario "$tmp/zero.jsonl" --backend null --loop --quiet
+grep -q 'positive duration' "$tmp/stderr" || fail "zero-duration loop diagnostic"
+: >"$tmp/empty.jsonl"
+expect_rc 2 "$vpad" play --scenario "$tmp/empty.jsonl" --backend null --loop --quiet
+grep -q 'positive duration' "$tmp/stderr" || fail "empty-scenario loop diagnostic"
+
+# Ctrl-C stops an active loop cleanly with exit status 130 and no extra pass.
+cat >"$tmp/long.jsonl" <<'EOF'
+{"t":0,"op":"connect","index":0}
+{"t":10,"op":"neutral"}
+{"t":10,"op":"disconnect","index":0}
+EOF
+"$vpad" play --scenario "$tmp/long.jsonl" --backend jsonl --loop --realtime \
+    --quiet >"$tmp/loop.jsonl" 2>"$tmp/loop.err" &
+loop_pid=$!
+seen=0
+i=0
+while [ "$i" -lt 100 ]; do
+    if grep -q 'gpd_connect' "$tmp/loop.jsonl" 2>/dev/null; then
+        seen=1
+        break
+    fi
+    sleep 0.02
+    i=$((i + 1))
+done
+if [ "$seen" -ne 1 ]; then
+    kill -TERM "$loop_pid" 2>/dev/null || true
+    wait "$loop_pid" 2>/dev/null || true
+    fail "loop never emitted connect"
+fi
+kill -INT "$loop_pid"
+set +e
+wait "$loop_pid"
+loop_rc=$?
+set -e
+[ "$loop_rc" -eq 130 ] || fail "expected exit 130 after SIGINT, got $loop_rc"
+[ "$(grep -c 'gpd_connect' "$tmp/loop.jsonl")" -eq 1 ] ||
+    fail "loop should have emitted one connect before interrupt"
+grep -q 'gpd_disconnect' "$tmp/loop.jsonl" &&
+    fail "loop reached future disconnect before interrupt"
+[ ! -s "$tmp/loop.err" ] || fail "--quiet loop wrote to stderr"
+
+# SIGTERM follows the same clean shutdown path with status 143.
+"$vpad" play --scenario "$tmp/long.jsonl" --backend jsonl --loop --realtime \
+    --quiet >"$tmp/loop_term.jsonl" 2>"$tmp/loop_term.err" &
+term_pid=$!
+seen=0
+i=0
+while [ "$i" -lt 100 ]; do
+    if grep -q 'gpd_connect' "$tmp/loop_term.jsonl" 2>/dev/null; then
+        seen=1
+        break
+    fi
+    sleep 0.02
+    i=$((i + 1))
+done
+if [ "$seen" -ne 1 ]; then
+    kill -TERM "$term_pid" 2>/dev/null || true
+    wait "$term_pid" 2>/dev/null || true
+    fail "SIGTERM loop never emitted connect"
+fi
+kill -TERM "$term_pid"
+set +e
+wait "$term_pid"
+term_rc=$?
+set -e
+[ "$term_rc" -eq 143 ] || fail "expected exit 143 after SIGTERM, got $term_rc"
+
+echo "test_cli_playback: ok"
