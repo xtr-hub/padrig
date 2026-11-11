@@ -8,6 +8,27 @@
 
 > Status: early-stage / experimental. The core state machine, scenario player, and dump/JSONL/UDP/UNIX-socket backends are functional and covered by tests. On stock macOS the `ojd` backend publishes a real virtual Xbox-style gamepad through a running [OpenJoystickDriver](https://openjoystickdriver.net) app (no SIP/AMFI changes, no reboot). The direct `iohid` backend is experimental and gated by Apple's restricted `com.apple.developer.hid.virtual.device` entitlement (see [docs/backends.md](docs/backends.md)).
 
+## Positioning
+
+`vpad` is a deterministic synthetic controller-input lab and transport adapter:
+it takes one portable JSONL scenario and replays it reproducibly through traces,
+wire protocols, sockets, or a real virtual Xbox-style gamepad via
+OpenJoystickDriver on macOS.
+
+- **What it is for:** reproducing controller bugs without physical hardware;
+  protocol and regression tests for remote-play clients and input bridges;
+  driving a real macOS virtual gamepad through the normal `GCController` path to
+  verify an application or remote-play chain end to end; and rewriting test
+  scenarios between logical layouts with `--remap` / `vpad remap`.
+- **What it is not:** a physical HID driver, a physical controller remapper, a
+  remote-play client, or an app patcher. Physical layout mapping belongs in the
+  input layer (for example an OpenJoystickDriver profile); `vpad` verifies the
+  resulting behavior deterministically. It never stores tokens, device IDs,
+  private paths, or vendor binaries in the repository.
+
+See [docs/verification.md](docs/verification.md) for a layered verification
+playbook that uses the same scenario at every stage.
+
 ## Why this exists
 
 Debugging controller input through remote-play software is painful: input is invisible, timing-sensitive, and tied to physical hardware. `vpad` separates the problem into two reusable pieces:
@@ -26,6 +47,7 @@ The same scenario can drive a dry-run trace in CI, a UDP test harness on another
 - XInput-compatible button bitmask (`A=0x1000`, `B=0x2000`, `X=0x4000`, `Y=0x8000`, …).
 - JSONL scenario format with timestamps and validation.
 - Simultaneous one-to-one control remapping via `--remap SPEC` or `--remap-file PATH` on `validate`, `play`, `demo`, and `remap` (e.g. `A=B,B=A,LT=RT,RT=LT`), plus `vpad remap` to write canonical mapped JSONL; see [docs/remapping.md](docs/remapping.md).
+- Real-time pacing (`--realtime`, `--speed F`) and repeat playback (`--repeat N`, or `--loop` until Ctrl-C with clean backend shutdown) for sustained manual or automated verification.
 - Backends:
   - `dump` — human-readable trace
   - `jsonl` — newline-delimited protocol JSON (`gpd_connect` / `gpd_update` / `gpd_disconnect`)
@@ -78,6 +100,9 @@ make test
 # play in real time
 ./build/vpad play --scenario examples/demo.jsonl --backend dump --realtime
 
+# repeat a scenario three times (timestamps continue across passes)
+./build/vpad play --scenario examples/press_a.jsonl --backend dump --repeat 3
+
 # send to a local UDP listener
 ./build/vpad play --scenario examples/press_a.jsonl --backend udp:127.0.0.1:9876
 
@@ -87,6 +112,9 @@ make test
 # publish a real macOS virtual Xbox-style gamepad (requires OpenJoystickDriver; see below)
 export VPAD_OJD_TOKEN='ojd_...'   # from: ojd access grant --token vpad --scope control
 ./build/vpad play --scenario examples/demo.jsonl --backend ojd --realtime
+
+# keep cycling the full gate matrix through the virtual gamepad until Ctrl-C
+./build/vpad play --scenario examples/gate_matrix.jsonl --backend ojd --realtime --loop
 
 # export a timed synthetic input timeline (Python 3 stdlib helper)
 python3 scripts/timeline_replay.py --scenario examples/synthetic_gates.jsonl --check
@@ -149,7 +177,7 @@ Trigger values are `0..255`; stick axes are `-32768..32767`. Button bits follow 
 ├── ARCHITECTURE.md              # repo layout, invariants, backend + security rules
 ├── CONTRIBUTING.md
 ├── config/scenario.schema.json  # machine-readable scenario schema
-├── docs/                        # architecture, backends, protocol, scenario spec, remapping
+├── docs/                        # architecture, backends, protocol, scenario spec, remapping, verification
 ├── examples/                    # ready-to-run scenarios and switch_layout.remap
 ├── include/vpad/                # public C headers
 ├── scripts/                     # helper scripts (check.sh, check-examples.sh, timeline_replay.py)
@@ -157,7 +185,7 @@ Trigger values are `0..255`; stick axes are `-32768..32767`. Button bits follow 
 │   ├── core/                    # gamepad state machine + scenario loader/remap
 │   ├── backends/                # dump, jsonl, udp, inject, ojd, iohid, null, registry
 │   └── cli/                     # vpad command-line tool
-├── tests/                       # dependency-free C tests + remap CLI test
+├── tests/                       # C tests + CLI remap/playback tests
 ├── Makefile
 └── LICENSE
 ```
