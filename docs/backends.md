@@ -119,6 +119,10 @@ virtual gamepad profile; both the CLI name and the raw profile ID are accepted:
 
 # explicit profile
 ./build/vpad play --scenario examples/press_a.jsonl --backend ojd:generic --realtime
+
+# sustained verification: repeat N times, or loop until Ctrl-C
+./build/vpad play --scenario examples/gate_matrix.jsonl --backend ojd --realtime --repeat 3
+./build/vpad play --scenario examples/gate_matrix.jsonl --backend ojd --realtime --loop
 ```
 
 Playback semantics:
@@ -136,7 +140,9 @@ Playback semantics:
   Host `RumbleCommand` lines are drained and ignored.
 - `disconnect` (or closing the backend) closes the endpoint connection, which
   removes the virtual gamepad immediately and releases all inputs. A later
-  `connect` opens a fresh feed session.
+  `connect` opens a fresh feed session. Interrupting an active playback with
+  Ctrl-C closes the backend through the same path, so the virtual gamepad is
+  removed cleanly.
 
 The backend uses endpoint API version `openjoystickdriver/v1alpha6` (OJD
 0.8.0). OJD's own CLI startup is slow on some Intel Macs because it initializes

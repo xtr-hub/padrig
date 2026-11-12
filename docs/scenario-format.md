@@ -30,8 +30,12 @@ no nested JSON, no arrays. Unknown `op` values are rejected with the line number
 
 Inputs are ignored (state unchanged) while the device is disconnected.
 `press`/`release`/`button`/`trigger`/`stick`/`neutral` events emit an update
-when the device is connected. The CLI passes the scenario timestamp unchanged
-to backend callbacks; `--realtime` only controls pacing.
+when the device is connected. During the first pass the CLI passes the scenario
+timestamp unchanged to backend callbacks; `--realtime` controls pacing and
+`--speed` scales it. `--repeat N` and `--loop` offset each later pass by the
+scenario's final timestamp so timestamps continue instead of going backwards;
+`--loop` requires a positive final timestamp. See
+[`verification.md`](verification.md) for playback and verification workflows.
 
 ### Button names
 

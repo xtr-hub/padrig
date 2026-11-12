@@ -108,6 +108,7 @@ scenario for another tool:
   file as `--scenario`.
 - Playing a remapped scenario file is equivalent to playing the original with
   the same `--remap` / `--remap-file` option.
+- With `--repeat N` or `--loop`, the mapping is applied on every repeated pass.
 
 ## Examples
 

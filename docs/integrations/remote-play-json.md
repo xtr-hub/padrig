@@ -28,6 +28,10 @@ Typical uses:
   an Xbox Wireless Controller and receive real controller callbacks, without
   modifying the application under test. Setup, profiles and the token
   environment variable are documented in [`../backends.md`](../backends.md).
+  Add `--repeat N` or `--loop` to keep a deterministic sweep running while
+  observing the application or remote-play host; see
+  [`../verification.md`](../verification.md) for a layered verification
+  playbook.
 - **Stick/trigger conventions** — XInput Y positive is up; triggers are 0..255;
   stick axes are signed 16-bit integers (`-32768..32767`). The `ojd` backend
   negates Y for OJD frames, whose Y axis is positive down.
