@@ -65,6 +65,7 @@ test: $(BUILD_DIR)/vpad $(BUILD_DIR)/test_vpad
 	./$(BUILD_DIR)/vpad play --scenario examples/press_a.jsonl --backend jsonl --remap 'A=B,B=A' --quiet | grep -q '"buttons":8192'
 	./$(BUILD_DIR)/vpad play --scenario examples/press_a.jsonl --backend jsonl --remap-file examples/switch_layout.remap --quiet | grep -q '"buttons":8192'
 	sh tests/test_cli_remap.sh ./$(BUILD_DIR)/vpad
+	sh tests/test_cli_playback.sh ./$(BUILD_DIR)/vpad
 	./$(BUILD_DIR)/vpad validate --scenario examples/synthetic_gates.jsonl
 	./$(BUILD_DIR)/vpad play --scenario examples/synthetic_gates.jsonl --backend jsonl --quiet > /dev/null
 	@if command -v python3 >/dev/null 2>&1; then \
