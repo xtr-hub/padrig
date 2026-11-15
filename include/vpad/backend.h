@@ -43,6 +43,11 @@ const vpad_backend_info_t *vpad_backend_info(size_t index);
 vpad_backend_t *vpad_backend_null_open(char *err, size_t errcap);
 vpad_backend_t *vpad_backend_dump_open(const char *path, char *err, size_t errcap);
 vpad_backend_t *vpad_backend_jsonl_open(const char *path, char *err, size_t errcap);
+/* Internal helper for `vpad expect`: captures the same newline-terminated JSONL
+ * bytes that backend_jsonl writes. The buffer is transferred to *out_buf when
+ * the backend is closed; *out_buf is NULL when no line was written. */
+vpad_backend_t *vpad_backend_jsonl_capture_open(char **out_buf, size_t *out_len,
+                                                char *err, size_t errcap);
 vpad_backend_t *vpad_backend_udp_open(const char *target, char *err, size_t errcap);
 vpad_backend_t *vpad_backend_iohid_open(const vpad_device_t *initial, char *err, size_t errcap);
 vpad_backend_t *vpad_backend_inject_open(const char *target, char *err, size_t errcap);
