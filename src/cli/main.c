@@ -40,6 +40,8 @@ static void usage(FILE *out) {
         "  vpad backends\n"
         "  vpad validate --scenario PATH [--remap SPEC | --remap-file PATH] [--quiet]\n"
         "  vpad remap --scenario PATH (--remap SPEC | --remap-file PATH) [--output PATH] [--quiet]\n"
+        "  vpad expect --scenario PATH --expected PATH [--update]\n"
+        "              [--remap SPEC | --remap-file PATH] [--quiet]\n"
         "  vpad play --scenario PATH [--backend SPEC] [--remap SPEC | --remap-file PATH]\n"
         "            [--realtime] [--speed F] [--repeat N | --loop] [--quiet]\n"
         "  vpad demo [--backend SPEC] [--remap SPEC | --remap-file PATH]\n"
@@ -53,6 +55,12 @@ static void usage(FILE *out) {
         "  SIGINT/SIGTERM (Ctrl-C), then closes the backend cleanly. Repeated passes\n"
         "  continue timestamps from the previous pass; --loop requires a scenario\n"
         "  with a positive duration.\n"
+        "\n"
+        "Automated assertions (expect):\n"
+        "  Compares the canonical jsonl backend output for a scenario against an\n"
+        "  expected wire JSONL file, one line at a time. Exit 0 on match, 1 on a\n"
+        "  mismatch or I/O error, and 2 on usage errors. --update rewrites the\n"
+        "  expected file; the first mismatch is printed with expected and actual lines.\n"
         "\n"
         "Control remapping (--remap / --remap-file):\n"
         "  SPEC is comma-separated SRC=DST pairs forming a one-to-one permutation,\n"
@@ -252,15 +260,9 @@ static int cmd_validate(int argc, char **argv) {
     return 0;
 }
 
-static int play_loaded(const vpad_scenario_t *sc, const char *backend_spec,
-                       const vpad_remap_t *remap, const play_options_t *opts) {
-    char err[512];
-    vpad_backend_t *backend = vpad_backend_open(backend_spec, err, sizeof(err));
-    if (!backend) {
-        fprintf(stderr, "vpad: %s\n", err);
-        return 1;
-    }
-
+static int run_playback(vpad_backend_t *backend, const char *backend_spec,
+                        const vpad_scenario_t *sc, const vpad_remap_t *remap,
+                        const play_options_t *opts) {
     struct sigaction sa, old_int, old_term;
     memset(&sa, 0, sizeof(sa));
     sa.sa_handler = on_stop_signal;
@@ -357,6 +359,17 @@ static int play_loaded(const vpad_scenario_t *sc, const char *backend_spec,
     }
     if (rc != 0) return rc;
     return stop_sig ? 128 + stop_sig : 0;
+}
+
+static int play_loaded(const vpad_scenario_t *sc, const char *backend_spec,
+                       const vpad_remap_t *remap, const play_options_t *opts) {
+    char err[512];
+    vpad_backend_t *backend = vpad_backend_open(backend_spec, err, sizeof(err));
+    if (!backend) {
+        fprintf(stderr, "vpad: %s\n", err);
+        return 1;
+    }
+    return run_playback(backend, backend_spec, sc, remap, opts);
 }
 
 static int cmd_play(int argc, char **argv) {
@@ -606,6 +619,214 @@ static int cmd_remap(int argc, char **argv) {
     return rc;
 }
 
+static char *read_entire_file(const char *path, size_t *out_len, char *err, size_t errcap) {
+    FILE *fp = fopen(path, "rb");
+    if (!fp) {
+        snprintf(err, errcap, "cannot open %s: %s", path, strerror(errno));
+        return NULL;
+    }
+    size_t cap = 4096, len = 0;
+    char *buf = malloc(cap);
+    if (!buf) {
+        fclose(fp);
+        snprintf(err, errcap, "out of memory");
+        return NULL;
+    }
+    for (;;) {
+        if (cap - len < 2) {
+            size_t ncap = cap * 2;
+            char *grown = realloc(buf, ncap);
+            if (!grown) {
+                free(buf);
+                fclose(fp);
+                snprintf(err, errcap, "out of memory");
+                return NULL;
+            }
+            buf = grown;
+            cap = ncap;
+        }
+        size_t want = cap - len - 1;
+        size_t got = fread(buf + len, 1, want, fp);
+        len += got;
+        if (got < want) {
+            if (ferror(fp)) {
+                free(buf);
+                fclose(fp);
+                snprintf(err, errcap, "cannot read %s", path);
+                return NULL;
+            }
+            break;
+        }
+    }
+    fclose(fp);
+    buf[len] = '\0';
+    *out_len = len;
+    return buf;
+}
+
+typedef struct {
+    const char *data;
+    size_t len;
+    size_t off;
+} line_iter_t;
+
+static bool next_line(line_iter_t *it, const char **line, size_t *line_len, bool strip_cr) {
+    if (it->off >= it->len) return false;
+    size_t start = it->off;
+    const char *nl = memchr(it->data + start, '\n', it->len - start);
+    size_t end = nl ? (size_t)(nl - it->data) : it->len;
+    it->off = nl ? end + 1 : it->len;
+    if (strip_cr && end > start && it->data[end - 1] == '\r') --end;
+    *line = it->data + start;
+    *line_len = end - start;
+    return true;
+}
+
+static void print_snapshot_line(FILE *out, const char *label, const char *line,
+                                size_t len, bool present) {
+    if (!present) {
+        fprintf(out, "  %-8s <missing>\n", label);
+        return;
+    }
+    const size_t max = 240;
+    fprintf(out, "  %-8s ", label);
+    size_t show = len < max ? len : max;
+    if (line && show > 0) fwrite(line, 1, show, out);
+    if (len > show) fprintf(out, "... (%zu bytes total)", len);
+    fputc('\n', out);
+}
+
+static bool compare_wire_jsonl(const char *expected, size_t expected_len,
+                               const char *actual, size_t actual_len,
+                               const char *expected_path) {
+    line_iter_t exp = {expected, expected_len, 0};
+    line_iter_t act = {actual, actual_len, 0};
+    size_t line_no = 0;
+    for (;;) {
+        const char *el = NULL;
+        const char *al = NULL;
+        size_t el_len = 0, al_len = 0;
+        bool has_e = next_line(&exp, &el, &el_len, true);
+        bool has_a = next_line(&act, &al, &al_len, false);
+        if (!has_e && !has_a) return true;
+        line_no++;
+        if (has_e && has_a && el_len == al_len &&
+            (el_len == 0 || memcmp(el, al, el_len) == 0)) {
+            continue;
+        }
+        fprintf(stderr, "vpad: expect: mismatch at line %zu\n", line_no);
+        print_snapshot_line(stderr, "expected", el, el_len, has_e);
+        print_snapshot_line(stderr, "actual", al, al_len, has_a);
+        fprintf(stderr, "vpad: expect: %s differs (run with --update to rewrite it)\n",
+                expected_path);
+        return false;
+    }
+}
+
+static size_t count_wire_lines(const char *buf, size_t len) {
+    size_t n = 0;
+    for (size_t i = 0; i < len; i++) {
+        if (buf[i] == '\n') n++;
+    }
+    return n;
+}
+
+static int cmd_expect(int argc, char **argv) {
+    const char *path = NULL;
+    const char *expected_path = NULL;
+    const char *remap_spec = NULL;
+    const char *remap_file = NULL;
+    int update = 0, quiet = 0;
+    for (int i = 0; i < argc; i++) {
+        const char *v = opt_value(argc, argv, &i, "--scenario");
+        if (v) { path = v; continue; }
+        v = opt_value(argc, argv, &i, "--expected");
+        if (v) { expected_path = v; continue; }
+        v = opt_value(argc, argv, &i, "--remap");
+        if (v) { remap_spec = v; continue; }
+        v = opt_value(argc, argv, &i, "--remap-file");
+        if (v) { remap_file = v; continue; }
+        if (strcmp(argv[i], "--update") == 0) { update = 1; continue; }
+        if (strcmp(argv[i], "--quiet") == 0) { quiet = 1; continue; }
+        fprintf(stderr, "vpad: expect: unknown argument \"%s\"\n", argv[i]);
+        return 2;
+    }
+    if (!path) {
+        fprintf(stderr, "vpad: expect requires --scenario PATH\n");
+        return 2;
+    }
+    if (!expected_path) {
+        fprintf(stderr, "vpad: expect requires --expected PATH\n");
+        return 2;
+    }
+    vpad_remap_t remap;
+    int has_remap = 0;
+    int rrc = load_remap_config(remap_spec, remap_file, &remap, &has_remap);
+    if (rrc != 0) return rrc;
+    vpad_scenario_t sc;
+    char err[512];
+    if (!vpad_scenario_load(path, &sc, err, sizeof(err))) {
+        fprintf(stderr, "vpad: %s\n", err);
+        return 1;
+    }
+
+    char *actual = NULL;
+    size_t actual_len = 0;
+    vpad_backend_t *capture = vpad_backend_jsonl_capture_open(
+        &actual, &actual_len, err, sizeof(err));
+    if (!capture) {
+        fprintf(stderr, "vpad: %s\n", err);
+        vpad_scenario_free(&sc);
+        return 1;
+    }
+    play_options_t opts = {0, 1.0, 1, 1, 0};
+    int rc = run_playback(capture, "jsonl", &sc, has_remap ? &remap : NULL, &opts);
+    vpad_scenario_free(&sc);
+    if (rc != 0) {
+        free(actual);
+        return rc;
+    }
+
+    if (update) {
+        FILE *fp = fopen(expected_path, "wb");
+        if (!fp) {
+            fprintf(stderr, "vpad: cannot open %s for writing: %s\n", expected_path,
+                    strerror(errno));
+            rc = 1;
+        } else {
+            size_t wrote = actual_len > 0 ? fwrite(actual, 1, actual_len, fp) : 0;
+            int close_rc = fclose(fp);
+            if (wrote != actual_len || close_rc != 0) {
+                fprintf(stderr, "vpad: failed writing %s\n", expected_path);
+                rc = 1;
+            } else if (!quiet) {
+                printf("updated: %zu wire lines -> %s\n",
+                       count_wire_lines(actual, actual_len), expected_path);
+            }
+        }
+    } else {
+        size_t expected_len = 0;
+        char ferr[256];
+        char *expected = read_entire_file(expected_path, &expected_len, ferr, sizeof(ferr));
+        if (!expected) {
+            fprintf(stderr, "vpad: %s\n", ferr);
+            rc = 1;
+        } else {
+            if (compare_wire_jsonl(expected, expected_len, actual, actual_len, expected_path)) {
+                if (!quiet) {
+                    printf("ok: %zu wire lines match %s\n",
+                           count_wire_lines(actual, actual_len), expected_path);
+                }
+            } else {
+                rc = 1;
+            }
+            free(expected);
+        }
+    }
+    free(actual);
+    return rc;
+}
+
 static int file_exists(const char *path) {
     FILE *fp = fopen(path, "r");
     if (!fp) return 0;
@@ -618,6 +839,7 @@ static int cmd_doctor(void) {
     printf("  scenario format : JSONL, flat objects (docs/scenario-format.md)\n");
     printf("  wire protocol   : gpd_connect / gpd_update / gpd_disconnect\n");
     printf("  remapping       : --remap SPEC | --remap-file PATH; 'vpad remap' writes mapped JSONL\n");
+    printf("  assertions      : 'vpad expect --scenario PATH --expected WIRE.jsonl [--update]'\n");
     printf("  backends        : %zu registered\n", vpad_backend_count());
     for (size_t i = 0; i < vpad_backend_count(); i++) {
         const vpad_backend_info_t *info = vpad_backend_info(i);
@@ -648,6 +870,7 @@ int main(int argc, char **argv) {
     if (strcmp(cmd, "backends") == 0) return cmd_backends();
     if (strcmp(cmd, "validate") == 0) return cmd_validate(argc - 2, argv + 2);
     if (strcmp(cmd, "remap") == 0) return cmd_remap(argc - 2, argv + 2);
+    if (strcmp(cmd, "expect") == 0) return cmd_expect(argc - 2, argv + 2);
     if (strcmp(cmd, "play") == 0) return cmd_play(argc - 2, argv + 2);
     if (strcmp(cmd, "demo") == 0) return cmd_demo(argc - 2, argv + 2);
     if (strcmp(cmd, "doctor") == 0) return cmd_doctor();
