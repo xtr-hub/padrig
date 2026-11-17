@@ -16,4 +16,6 @@ done
     --remap-file examples/switch_layout.remap --quiet
 ./build/vpad remap --scenario examples/press_a.jsonl \
     --remap-file examples/switch_layout.remap --quiet >/dev/null
+./build/vpad expect --scenario examples/gate_matrix.jsonl \
+    --expected tests/golden/gate_matrix.wire.jsonl --quiet
 echo "examples ok: gate_matrix=$count lines"
