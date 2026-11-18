@@ -56,7 +56,8 @@ The same scenario can drive a dry-run trace in CI, a UDP test harness on another
   - `ojd` — on macOS, publish a real virtual Xbox-style gamepad through a running OpenJoystickDriver endpoint (no vpad entitlement; token via `VPAD_OJD_TOKEN`)
   - `iohid` — experimental direct `IOHIDUserDevice` virtual gamepad (macOS; requires restricted Apple entitlement, fails closed otherwise)
   - `null` — no-op sink
-- Built-in `demo`, `validate`, `remap`, `play`, `backends`, and `doctor` commands.
+- Built-in assertion snapshots: `vpad expect --scenario PATH --expected WIRE.jsonl [--update]` compares the deterministic `jsonl` backend output line by line, reports the first mismatch, and exits non-zero for CI.
+- Built-in `demo`, `validate`, `remap`, `expect`, `play`, `backends`, and `doctor` commands.
 - `scripts/timeline_replay.py` — optional Python 3 stdlib helper that flattens a
   scenario into a timed synthetic input timeline (file, stdout, or FIFO). See
   [docs/synthetic-replay.md](docs/synthetic-replay.md).
@@ -88,6 +89,14 @@ make test
 # emit JSON lines with a simultaneous A/B + trigger swap
 ./build/vpad play --scenario examples/press_a.jsonl --backend jsonl \
   --remap 'A=B,B=A,LT=RT,RT=LT'
+
+# assert deterministic wire output against a golden snapshot
+./build/vpad expect --scenario examples/gate_matrix.jsonl \
+  --expected tests/golden/gate_matrix.wire.jsonl
+
+# refresh a golden snapshot after an intentional change
+./build/vpad expect --scenario examples/press_a.jsonl \
+  --expected path/to/press_a.wire.jsonl --update
 
 # apply the bundled Switch-style layout swap from a remap file
 ./build/vpad play --scenario examples/demo.jsonl --backend dump \
@@ -185,7 +194,7 @@ Trigger values are `0..255`; stick axes are `-32768..32767`. Button bits follow 
 │   ├── core/                    # gamepad state machine + scenario loader/remap
 │   ├── backends/                # dump, jsonl, udp, inject, ojd, iohid, null, registry
 │   └── cli/                     # vpad command-line tool
-├── tests/                       # C tests + CLI remap/playback tests
+├── tests/                       # C tests + CLI remap/playback/expect tests + golden/
 ├── Makefile
 └── LICENSE
 ```

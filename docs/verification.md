@@ -36,6 +36,14 @@ UNIX-socket stream lines without creating any device:
 # deterministic JSONL trace (36 lines for gate_matrix)
 ./build/vpad play --scenario examples/gate_matrix.jsonl --backend jsonl --quiet | wc -l
 
+# assert that exact trace in CI (exit 0 match, 1 mismatch or I/O error, 2 usage)
+./build/vpad expect --scenario examples/gate_matrix.jsonl \
+  --expected tests/golden/gate_matrix.wire.jsonl
+
+# refresh the golden after an intentional scenario or protocol change
+./build/vpad expect --scenario examples/gate_matrix.jsonl \
+  --expected tests/golden/gate_matrix.wire.jsonl --update
+
 # compare a mapping change at the wire level
 ./build/vpad play --scenario examples/press_a.jsonl --backend jsonl --quiet \
   --remap-file examples/switch_layout.remap
@@ -48,6 +56,14 @@ UNIX-socket stream lines without creating any device:
 Use this layer for protocol regression tests, bridge tests, and expected-trace
 snapshots. `examples/gate_matrix.jsonl` gives full gate coverage in a fixed
 order.
+
+`vpad expect` captures this canonical `jsonl` output in memory and compares it
+against the expected file line by line. It works with `--remap` / `--remap-file`
+and supports `--update` to rewrite a golden file after an intentional change.
+On a mismatch it prints only the first differing line, with both expected and
+actual versions, and exits 1; `--quiet` suppresses success output but never
+failure diagnostics. CRLF expected files and an omitted final newline are
+accepted, so snapshots survive common checkout settings.
 
 ## 3. Real virtual gamepad layer (macOS + OJD)
 

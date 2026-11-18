@@ -35,6 +35,10 @@ of the byte-for-byte contract.
 - `udp:host:port`: one JSON object per UDP datagram (no trailing newline).
 - `dump`: human-readable trace, not wire JSON.
 
+The canonical `jsonl` bytes are what `vpad expect --expected FILE` asserts
+against; use `--update` to create or refresh a golden file. See
+[`verification.md`](verification.md#2-wire-protocol-and-sockets).
+
 ## Units
 
 Scenario inputs are unit floats (`-1.0..1.0`), converted by
