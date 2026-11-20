@@ -64,6 +64,8 @@ test: $(BUILD_DIR)/vpad $(BUILD_DIR)/test_vpad
 	./$(BUILD_DIR)/vpad validate --scenario examples/press_a.jsonl --remap-file examples/switch_layout.remap --quiet
 	./$(BUILD_DIR)/vpad play --scenario examples/press_a.jsonl --backend jsonl --remap 'A=B,B=A' --quiet | grep -q '"buttons":8192'
 	./$(BUILD_DIR)/vpad play --scenario examples/press_a.jsonl --backend jsonl --remap-file examples/switch_layout.remap --quiet | grep -q '"buttons":8192'
+	./$(BUILD_DIR)/vpad expect --scenario examples/gate_matrix.jsonl --expected tests/golden/gate_matrix.wire.jsonl --quiet
+	sh tests/test_cli_expect.sh ./$(BUILD_DIR)/vpad
 	sh tests/test_cli_remap.sh ./$(BUILD_DIR)/vpad
 	sh tests/test_cli_playback.sh ./$(BUILD_DIR)/vpad
 	./$(BUILD_DIR)/vpad validate --scenario examples/synthetic_gates.jsonl
