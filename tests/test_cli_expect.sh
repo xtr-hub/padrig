@@ -28,7 +28,7 @@ expect_rc() {
 [ ! -s "$tmp/quiet.out" ] || fail "--quiet wrote a success summary"
 "$vpad" expect --scenario examples/gate_matrix.jsonl \
     --expected tests/golden/gate_matrix.wire.jsonl >"$tmp/match.out"
-grep -q '^ok: 36 wire lines match tests/golden/gate_matrix.wire.jsonl$' "$tmp/match.out" ||
+grep -q '^ok: 38 wire lines match tests/golden/gate_matrix.wire.jsonl$' "$tmp/match.out" ||
     fail "success summary"
 "$vpad" play --scenario examples/gate_matrix.jsonl --backend jsonl --quiet \
     >"$tmp/direct_gate.jsonl"

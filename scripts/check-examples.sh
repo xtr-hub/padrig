@@ -5,7 +5,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 [ -x build/vpad ] || make
 count="$(./build/vpad play --scenario examples/gate_matrix.jsonl --backend jsonl --quiet | wc -l | tr -d ' ')"
-[ "$count" -eq 36 ] || { echo "gate_matrix expected 36 jsonl lines, got $count" >&2; exit 1; }
+[ "$count" -eq 38 ] || { echo "gate_matrix expected 38 jsonl lines, got $count" >&2; exit 1; }
 for f in examples/*.jsonl; do
     ./build/vpad validate --scenario "$f" >/dev/null
     ./build/vpad play --scenario "$f" --backend jsonl --quiet >/dev/null
