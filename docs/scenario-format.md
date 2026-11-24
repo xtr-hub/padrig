@@ -64,9 +64,10 @@ Ready-to-run scenarios live in [`examples/`](../examples):
 
 - `press_a.jsonl` — minimal press/release + trigger + stick
 - `demo.jsonl` — README quick-start demo
-- `gate_matrix.jsonl` — exhaustive deterministic matrix covering all 16 buttons,
-  both triggers, and both sticks in all four directions; useful as a reusable
-  "scenario injection" input for gate/integration tests
+- `gate_matrix.jsonl` — deterministic matrix covering all mapped buttons
+  (including all four D-pad directions), both triggers, and both sticks in all
+  four directions; useful as a reusable "scenario injection" input for
+  gate/integration tests
 
 `make test` validates `examples/press_a.jsonl` through the CLI, and the unit
 tests cover one example per operation.

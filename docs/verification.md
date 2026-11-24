@@ -33,7 +33,7 @@ The same scenario can produce deterministic wire JSON lines, UDP datagrams, or
 UNIX-socket stream lines without creating any device:
 
 ```sh
-# deterministic JSONL trace (36 lines for gate_matrix)
+# deterministic JSONL trace (38 lines for gate_matrix)
 ./build/vpad play --scenario examples/gate_matrix.jsonl --backend jsonl --quiet | wc -l
 
 # assert that exact trace in CI (exit 0 match, 1 mismatch or I/O error, 2 usage)
