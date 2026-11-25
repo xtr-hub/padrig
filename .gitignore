@@ -10,9 +10,16 @@ scratch/
 *.so
 /vpad
 
-# Python cache
+# Python cache / build artifacts
 __pycache__/
 *.pyc
+*.egg-info/
+.pytest_cache/
+.venv/
+
+# Node artifacts
+node_modules/
+*.tgz
 
 # Editor / OS noise
 .DS_Store

@@ -1,20 +1,32 @@
 CC ?= cc
+AR ?= ar
+INSTALL ?= install
+VERSION := 0.1.0
 PREFIX ?= /usr/local
+BINDIR ?= $(PREFIX)/bin
+LIBDIR ?= $(PREFIX)/lib
+INCLUDEDIR ?= $(PREFIX)/include
+PKGCONFIGDIR ?= $(LIBDIR)/pkgconfig
 UNAME_S := $(shell uname -s)
 
 CPPFLAGS += -Iinclude
 CFLAGS ?= -O2
-CFLAGS += -std=c99 -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion -pthread
+CFLAGS += -std=c99 -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion -pthread -fPIC
 LDLIBS ?=
-LDLIBS += -pthread
+LDLIBS += -pthread -lm
 
 ifeq ($(UNAME_S),Darwin)
   CFLAGS += -DVPAD_WITH_IOHID=1 -fblocks
   LDLIBS += -framework IOKit -framework CoreFoundation
+  PKG_LIBS := -pthread -lm -framework IOKit -framework CoreFoundation
+else
+  PKG_LIBS := -pthread -lm
 endif
 
 BUILD_DIR := build
 OBJ_DIR := $(BUILD_DIR)/obj
+STATIC_LIB := $(BUILD_DIR)/libvpad.a
+PC_FILE := $(BUILD_DIR)/vpad.pc
 
 LIB_SRCS := \
 	src/core/gamepad.c \
@@ -36,17 +48,33 @@ LIB_OBJS := $(patsubst src/%.c,$(OBJ_DIR)/%.o,$(LIB_SRCS))
 CLI_OBJS := $(patsubst src/%.c,$(OBJ_DIR)/%.o,$(CLI_SRCS))
 TEST_OBJS := $(patsubst tests/%.c,$(OBJ_DIR)/tests/%.o,$(TEST_SRCS))
 
-.PHONY: all test clean install uninstall
+.PHONY: all lib test test-install test-packages clean install uninstall FORCE
 
-all: $(BUILD_DIR)/vpad
+all: $(BUILD_DIR)/vpad $(STATIC_LIB) $(PC_FILE)
 
-$(BUILD_DIR)/vpad: $(LIB_OBJS) $(CLI_OBJS)
+lib: $(STATIC_LIB) $(PC_FILE)
+
+$(BUILD_DIR)/vpad: $(CLI_OBJS) $(STATIC_LIB)
 	@mkdir -p $(dir $@)
-	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+	$(CC) $(LDFLAGS) -o $@ $(CLI_OBJS) $(STATIC_LIB) $(LDLIBS)
 
-$(BUILD_DIR)/test_vpad: $(LIB_OBJS) $(TEST_OBJS)
+# The CLI and every test link the same static archive, so `make install` ships
+# one implementation of the core/backends plus a pkg-config file for consumers.
+$(STATIC_LIB): $(LIB_OBJS)
 	@mkdir -p $(dir $@)
-	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+	rm -f $@
+	$(AR) rcs $@ $(LIB_OBJS)
+
+$(BUILD_DIR)/test_vpad: $(TEST_OBJS) $(STATIC_LIB)
+	@mkdir -p $(dir $@)
+	$(CC) $(LDFLAGS) -o $@ $(TEST_OBJS) $(STATIC_LIB) $(LDLIBS)
+
+$(PC_FILE): packaging/vpad.pc.in Makefile FORCE
+	@mkdir -p $(dir $@)
+	sed -e 's|@PREFIX@|$(PREFIX)|g' -e 's|@VERSION@|$(VERSION)|g' \
+		-e 's|@LIBS@|$(PKG_LIBS)|g' $< > $@
+
+FORCE:
 
 $(OBJ_DIR)/%.o: src/%.c
 	@mkdir -p $(dir $@)
@@ -74,13 +102,40 @@ test: $(BUILD_DIR)/vpad $(BUILD_DIR)/test_vpad
 		python3 scripts/timeline_replay.py --scenario examples/synthetic_gates.jsonl --check; \
 		python3 tests/test_ojd_backend.py ./build/vpad; \
 	fi
+	# The bindings are thin wrappers around the CLI; if Python or Node is not
+	# installed on a dev box, the C/CLI tests above still stand on their own.
+	@if command -v python3 >/dev/null 2>&1; then \
+		PYTHONPATH=bindings/python VPAD_BIN="$(CURDIR)/$(BUILD_DIR)/vpad" \
+			python3 -m unittest discover -s bindings/python/tests -q; \
+	fi
+	@if command -v node >/dev/null 2>&1; then \
+		VPAD_BIN="$(CURDIR)/$(BUILD_DIR)/vpad" \
+			node --test bindings/node/test/*.test.js; \
+	fi
 
-install: $(BUILD_DIR)/vpad
-	install -d $(DESTDIR)$(PREFIX)/bin
-	install -m 0755 $(BUILD_DIR)/vpad $(DESTDIR)$(PREFIX)/bin/vpad
+# These two checks install/package into throwaway directories; the normal
+# build tree keeps its default PREFIX. Run them before cutting a release.
+test-install:
+	sh tests/test_install.sh
+
+test-packages: all
+	sh tests/test_packages.sh
+
+install: all
+	$(INSTALL) -d $(DESTDIR)$(BINDIR) $(DESTDIR)$(LIBDIR) \
+		$(DESTDIR)$(INCLUDEDIR)/vpad $(DESTDIR)$(PKGCONFIGDIR)
+	$(INSTALL) -m 0755 $(BUILD_DIR)/vpad $(DESTDIR)$(BINDIR)/vpad
+	$(INSTALL) -m 0644 $(STATIC_LIB) $(DESTDIR)$(LIBDIR)/libvpad.a
+	$(INSTALL) -m 0644 include/vpad/*.h $(DESTDIR)$(INCLUDEDIR)/vpad/
+	$(INSTALL) -m 0644 $(PC_FILE) $(DESTDIR)$(PKGCONFIGDIR)/vpad.pc
 
 uninstall:
-	rm -f $(DESTDIR)$(PREFIX)/bin/vpad
+	rm -f $(DESTDIR)$(BINDIR)/vpad
+	rm -f $(DESTDIR)$(LIBDIR)/libvpad.a
+	rm -f $(DESTDIR)$(PKGCONFIGDIR)/vpad.pc
+	@for h in include/vpad/*.h; do \
+		rm -f "$(DESTDIR)$(INCLUDEDIR)/vpad/$$(basename "$$h")"; \
+	done
 
 clean:
 	rm -rf $(BUILD_DIR)
