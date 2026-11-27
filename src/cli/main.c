@@ -1,9 +1,6 @@
 /* main.c — vpad command-line interface (argument parsing, orchestration, timing). */
 #define _POSIX_C_SOURCE 200809L
-#include "vpad/backend.h"
-#include "vpad/gamepad.h"
-#include "vpad/remap.h"
-#include "vpad/scenario.h"
+#include "vpad/vpad.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -15,8 +12,6 @@
 #include <string.h>
 #include <sys/types.h>
 #include <time.h>
-
-#define VPAD_VERSION "0.1.0"
 
 typedef struct {
     int realtime;
@@ -770,6 +765,8 @@ static int cmd_expect(int argc, char **argv) {
         return 1;
     }
 
+    /* Run the real jsonl backend into a buffer instead of re-formatting wire
+     * lines here: snapshots stay tied to the public backend contract. */
     char *actual = NULL;
     size_t actual_len = 0;
     vpad_backend_t *capture = vpad_backend_jsonl_capture_open(

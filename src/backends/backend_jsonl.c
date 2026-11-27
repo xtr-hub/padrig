@@ -26,6 +26,8 @@ static int jsonl_write(void *vctx, const char *line, int n) {
         return -1;
     }
     if (ctx->capture) {
+        /* Same bytes the file/stream path writes; only the sink differs. This
+         * keeps `vpad expect` honest without a second formatter to drift. */
         size_t need = ctx->len + (size_t)n + 2;
         if (need > ctx->cap) {
             size_t ncap = ctx->cap ? ctx->cap : 256;
