@@ -1,0 +1,26 @@
+{
+  "name": "virtual-gamepad",
+  "version": "0.1.0",
+  "description": "Node.js API for the vpad deterministic virtual gamepad test lab",
+  "license": "MIT",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=18.8"
+  },
+  "keywords": [
+    "gamepad",
+    "controller",
+    "testing",
+    "automation",
+    "virtual-gamepad"
+  ]
+}
