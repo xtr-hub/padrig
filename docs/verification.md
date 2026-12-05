@@ -12,7 +12,8 @@ any machine with the repository built (`make`).
 
 ## 1. Scenario and state machine (no I/O)
 
-Check that the scenario itself is valid and inspect its exact state trace:
+Before chasing a virtual device or a remote host, make sure the scenario means
+what you think it means. Validate it and look at its exact state trace locally:
 
 ```sh
 ./build/vpad validate --scenario examples/gate_matrix.jsonl
@@ -137,4 +138,7 @@ or modify physical controllers.
   a positive final timestamp so it cannot spin at `t=0`.
 
 See also: [remapping.md](remapping.md), [backends.md](backends.md),
-[protocol.md](protocol.md), and [integrations/remote-play-json.md](integrations/remote-play-json.md).
+[protocol.md](protocol.md), [library.md](library.md) (using the CLI from
+Python/Node/C and package installs), [linux.md](linux.md),
+[security.md](security.md), and
+[integrations/remote-play-json.md](integrations/remote-play-json.md).

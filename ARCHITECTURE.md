@@ -21,10 +21,13 @@ investigation or remote-play integration.
 
 ```text
 include/vpad/        public C API (headers only; no platform code)
-src/core/            portable state machine + scenario parser (C99, no OS APIs)
+src/core/            portable state machine + scenario parser/remapper (C99, no OS APIs)
 src/backends/        output adapters; may use POSIX / macOS APIs behind guards
 src/cli/             argument parsing + orchestration; no raw parsing logic
-tests/               dependency-free unit/integration tests
+packaging/           pkg-config template and install/packaging metadata
+bindings/python/     optional zero-dependency Python wrapper around the CLI
+bindings/node/       optional zero-dependency Node.js wrapper + TypeScript types
+tests/               dependency-free unit/integration tests and golden snapshots
 ```
 
 Dependency rules:
@@ -34,10 +37,18 @@ Dependency rules:
 2. Backends implement `vpad_backend_ops_t` and receive immutable device snapshots.
    Backends must not mutate gamepad state or parse scenario files.
 3. The CLI owns timing, file loading, and backend selection. It never contains
-   protocol-specific parsing.
+   protocol-specific parsing. The static library exposes the same core and
+   backend building blocks for C/C++ tests, but callers driving timed playback
+   or backends are expected to mirror the CLI's orchestration rules (or just
+   invoke the CLI).
 4. Public headers must remain C++-compatible (`extern "C"` guards) and must not expose
    platform types (`IOHID*`, `CF*`, file descriptors) unless a dedicated optional
-   backend header explicitly says so.
+   backend header explicitly says so. `include/vpad/vpad.h` is the umbrella header.
+5. The Python and Node bindings stay thin subprocess wrappers: argument arrays,
+   no shell, no runtime dependencies, no setup/postinstall scripts. They must not
+   reimplement protocol parsing or duplicate backend logic. Adding a CLI option
+   that matters to test authors means updating the wrappers, their tests, and
+   the binding docs.
 
 ## 3. Data model invariants
 
@@ -102,7 +113,11 @@ for `connect`, `disconnect`, `update`, and `close`:
 - Error strings are written into caller-provided buffers (`err`, `errcap`) and are
   human-readable, lower-case, with line numbers for parser errors.
 - No new third-party build dependencies. Optional system frameworks are linked only
-  on the platforms that need them (`IOKit`/`CoreFoundation` on macOS).
+  on the platforms that need them (`IOKit`/`CoreFoundation` on macOS; `-pthread -lm`
+  on Linux/macOS). `make` builds `build/vpad`, `build/libvpad.a`, and `build/vpad.pc`.
+- `make install` installs the CLI, static library, public headers, and pkg-config
+  file under `PREFIX` (respecting `DESTDIR`). Package managers should be able to
+  stage that tree without running custom install scripts.
 - Do not commit `build/`, binaries, logs, `.DS_Store`, or personal screenshots.
 
 ## 7. Tests and definition of done
@@ -114,11 +129,24 @@ make clean && make
 make test
 ```
 
-- `make test` runs the unit test binary plus CLI validation/smoke checks on examples.
-- New behavior needs a test in `tests/test_vpad.c` or a new test file wired into `Makefile`.
+- `make test` runs the C unit tests, CLI validation/smoke checks, shell CLI
+  regression tests (including `expect` snapshots), the fake OJD endpoint test, and
+  the Python/Node binding tests when those runtimes are available.
+- `make test-install` installs into a temporary prefix and compiles a small C
+  consumer against the installed headers and archive. `make test-packages` builds
+  and installs the Python and Node packages from their sources/tarballs.
+- New behavior needs a test in `tests/test_vpad.c` or a new test file wired into
+  `Makefile`. Backend or CLI flag changes also need binding coverage when they
+  affect the wrapper surface.
 - Bugs fixed must include a regression test where feasible.
-- Update `README.md` / `docs/` for any user-visible CLI, scenario, protocol, or backend change.
+- Update `README.md` / `docs/` for any user-visible CLI, scenario, protocol, backend,
+  packaging, or security change. Golden wire snapshots live in `tests/golden/` and
+  are refreshed with `vpad expect ... --update` only after reviewing the diff.
 - Manual smoke commands for new backends must be documented in `docs/backends.md`.
+- Documentation style: write like an engineer explaining the tool to a teammate.
+  Start with the problem and a runnable example, explain choices and limits, and
+  keep reference sections accurate. Avoid marketing language and unexplained
+  feature lists; people remember concrete commands and failure modes.
 
 ## 8. Git conventions
 
@@ -148,6 +176,16 @@ make test
   already-authorized mechanisms over repeated `sudo` prompts.
 - The native `iohid` backend must fail closed with a clear diagnostic when the OS
   denies virtual HID creation; it must never attempt to bypass TCC, AMFI, or SIP.
+- Linux code runs unprivileged: no `/dev/uinput`, kernel modules, or root
+  requirements in the tool or tests. The `ojd`/`iohid` caveats belong in docs, not
+  in hidden fallbacks.
+- Bindings invoke the CLI with argument arrays and never `shell=True`/`shell: true`.
+  Do not put environment values (especially `VPAD_OJD_TOKEN`) into arguments or
+  result messages. Packages must stay free of lifecycle/install scripts and
+  third-party dependencies; `VPAD_BIN` should be explicitly settable for CI so a
+  PATH shadow cannot redirect tests.
+- `make install` must never overwrite files outside `$(DESTDIR)$(PREFIX)`, and
+  installed data files stay mode 0644 while executables stay 0755.
 
 ## 11. Current optional integration
 
