@@ -9,13 +9,13 @@
  *
  * On non-Apple platforms it compiles to an "unavailable" stub. */
 #define _POSIX_C_SOURCE 200809L
-#include "vpad/backend.h"
+#include "padrig/backend.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#if defined(__APPLE__) && defined(VPAD_WITH_IOHID)
+#if defined(__APPLE__) && defined(PADRIG_WITH_IOHID)
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
@@ -27,11 +27,11 @@
 #if defined(__has_include)
 #  if __has_include(<IOKit/hidsystem/IOHIDUserDevice.h>)
 #    include <IOKit/hidsystem/IOHIDUserDevice.h>
-#    define VPAD_HAS_IOHIDUSERDEVICE_HEADER 1
+#    define PADRIG_HAS_IOHIDUSERDEVICE_HEADER 1
 #  endif
 #endif
 
-#ifndef VPAD_HAS_IOHIDUSERDEVICE_HEADER
+#ifndef PADRIG_HAS_IOHIDUSERDEVICE_HEADER
 typedef struct __IOHIDUserDevice *IOHIDUserDeviceRef;
 extern IOHIDUserDeviceRef IOHIDUserDeviceCreateWithProperties(CFAllocatorRef allocator,
                                                               CFDictionaryRef properties,
@@ -44,9 +44,9 @@ extern IOReturn IOHIDUserDeviceHandleReportWithTimeStamp(IOHIDUserDeviceRef devi
                                                          uint64_t timestamp,
                                                          const uint8_t *report,
                                                          CFIndex reportLength);
-#define VPAD_IOHID_CREATE_ON_ACTIVATE ((IOOptionBits)1)
+#define PADRIG_IOHID_CREATE_ON_ACTIVATE ((IOOptionBits)1)
 #else
-#define VPAD_IOHID_CREATE_ON_ACTIVATE ((IOOptionBits)IOHIDUserDeviceOptionsCreateOnActivate)
+#define PADRIG_IOHID_CREATE_ON_ACTIVATE ((IOOptionBits)IOHIDUserDeviceOptionsCreateOnActivate)
 #endif
 
 /* Report: 16 buttons (2 bytes) + 6 x 8-bit absolute axes (6 bytes) = 8 bytes. */
@@ -91,10 +91,10 @@ static uint8_t axis8(int16_t v) {
     return (uint8_t)(shifted >> 8);
 }
 
-static int iohid_send_report(iohid_ctx_t *ctx, const vpad_device_t *device) {
+static int iohid_send_report(iohid_ctx_t *ctx, const padrig_device_t *device) {
     if (!ctx || !ctx->device || !device) return -1;
     uint8_t report[8];
-    const vpad_state_t *s = &device->state;
+    const padrig_state_t *s = &device->state;
     report[0] = (uint8_t)(s->buttons & 0xffU);
     report[1] = (uint8_t)((s->buttons >> 8) & 0xffU);
     report[2] = axis8(s->left_x);
@@ -113,22 +113,22 @@ static int iohid_send_report(iohid_ctx_t *ctx, const vpad_device_t *device) {
     return 0;
 }
 
-static int iohid_connect(void *vctx, double time_s, const vpad_device_t *device) {
+static int iohid_connect(void *vctx, double time_s, const padrig_device_t *device) {
     (void)time_s;
     return iohid_send_report((iohid_ctx_t *)vctx, device);
 }
 
-static int iohid_update(void *vctx, double time_s, const vpad_device_t *device) {
+static int iohid_update(void *vctx, double time_s, const padrig_device_t *device) {
     (void)time_s;
     return iohid_send_report((iohid_ctx_t *)vctx, device);
 }
 
-static int iohid_disconnect(void *vctx, double time_s, const vpad_device_t *device) {
+static int iohid_disconnect(void *vctx, double time_s, const padrig_device_t *device) {
     (void)time_s;
     iohid_ctx_t *ctx = (iohid_ctx_t *)vctx;
     if (!ctx || !ctx->device || !device) return 0;
-    vpad_device_t neutral = *device;
-    vpad_device_neutral(&neutral);
+    padrig_device_t neutral = *device;
+    padrig_device_neutral(&neutral);
     neutral.connected = true;
     return iohid_send_report(ctx, &neutral);
 }
@@ -157,7 +157,7 @@ static void iohid_close(void *vctx) {
     iohid_ctx_free((iohid_ctx_t *)vctx);
 }
 
-static const vpad_backend_ops_t kIohidOps = {
+static const padrig_backend_ops_t kIohidOps = {
     iohid_connect, iohid_disconnect, iohid_update, iohid_close
 };
 
@@ -169,7 +169,7 @@ static int set_int_property(CFMutableDictionaryRef props, CFStringRef key, int v
     return 0;
 }
 
-vpad_backend_t *vpad_backend_iohid_open(const vpad_device_t *initial, char *err, size_t errcap) {
+padrig_backend_t *padrig_backend_iohid_open(const padrig_device_t *initial, char *err, size_t errcap) {
     (void)initial;
     CFMutableDictionaryRef props = CFDictionaryCreateMutable(
         kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
@@ -186,8 +186,8 @@ vpad_backend_t *vpad_backend_iohid_open(const vpad_device_t *initial, char *err,
     failed |= set_int_property(props, CFSTR(kIOHIDVendorIDKey), 0x1234) != 0;
     failed |= set_int_property(props, CFSTR(kIOHIDProductIDKey), 0x5678) != 0;
     failed |= set_int_property(props, CFSTR(kIOHIDVersionNumberKey), 0x0100) != 0;
-    CFDictionarySetValue(props, CFSTR(kIOHIDProductKey), CFSTR("vpad virtual gamepad"));
-    CFDictionarySetValue(props, CFSTR(kIOHIDManufacturerKey), CFSTR("vpad"));
+    CFDictionarySetValue(props, CFSTR(kIOHIDProductKey), CFSTR("padrig virtual gamepad"));
+    CFDictionarySetValue(props, CFSTR(kIOHIDManufacturerKey), CFSTR("padrig"));
     CFDictionarySetValue(props, CFSTR(kIOHIDTransportKey), CFSTR("Virtual"));
     if (desc) CFRelease(desc);
     if (failed) {
@@ -197,7 +197,7 @@ vpad_backend_t *vpad_backend_iohid_open(const vpad_device_t *initial, char *err,
     }
 
     IOHIDUserDeviceRef dev = IOHIDUserDeviceCreateWithProperties(kCFAllocatorDefault, props,
-                                                                  VPAD_IOHID_CREATE_ON_ACTIVATE);
+                                                                  PADRIG_IOHID_CREATE_ON_ACTIVATE);
     CFRelease(props);
     if (!dev) {
         if (err && errcap)
@@ -215,7 +215,7 @@ vpad_backend_t *vpad_backend_iohid_open(const vpad_device_t *initial, char *err,
         if (err && errcap) snprintf(err, errcap, "iohid: out of memory");
         return NULL;
     }
-    ctx->queue = dispatch_queue_create("org.vpad.iohid", DISPATCH_QUEUE_SERIAL);
+    ctx->queue = dispatch_queue_create("org.padrig.iohid", DISPATCH_QUEUE_SERIAL);
     ctx->cancelled = dispatch_semaphore_create(0);
     if (!ctx->queue || !ctx->cancelled) {
 #if !defined(OS_OBJECT_USE_OBJC) || !OS_OBJECT_USE_OBJC
@@ -235,7 +235,7 @@ vpad_backend_t *vpad_backend_iohid_open(const vpad_device_t *initial, char *err,
     IOHIDUserDeviceSetDispatchQueue(dev, ctx->queue);
     IOHIDUserDeviceActivate(dev);
 
-    vpad_backend_t *backend = vpad_backend_new(&kIohidOps, ctx);
+    padrig_backend_t *backend = padrig_backend_new(&kIohidOps, ctx);
     if (!backend) {
         iohid_ctx_free(ctx);
         if (err && errcap) snprintf(err, errcap, "iohid: out of memory");
@@ -243,9 +243,9 @@ vpad_backend_t *vpad_backend_iohid_open(const vpad_device_t *initial, char *err,
     return backend;
 }
 
-#else /* !__APPLE__ or VPAD_WITH_IOHID not enabled */
+#else /* !__APPLE__ or PADRIG_WITH_IOHID not enabled */
 
-vpad_backend_t *vpad_backend_iohid_open(const vpad_device_t *initial, char *err, size_t errcap) {
+padrig_backend_t *padrig_backend_iohid_open(const padrig_device_t *initial, char *err, size_t errcap) {
     (void)initial;
     if (err && errcap)
         snprintf(err, errcap, "iohid: backend requires macOS IOKit (unavailable on this platform)");

@@ -1,6 +1,6 @@
-/* main.c — vpad command-line interface (argument parsing, orchestration, timing). */
+/* main.c — padrig command-line interface (argument parsing, orchestration, timing). */
 #define _POSIX_C_SOURCE 200809L
-#include "vpad/vpad.h"
+#include "padrig/padrig.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -29,20 +29,20 @@ static void on_stop_signal(int sig) {
 
 static void usage(FILE *out) {
     fprintf(out,
-        "vpad %s — Virtual Gamepad Lab for macOS and Linux\n"
+        "padrig %s — Virtual Gamepad Lab for macOS and Linux\n"
         "\n"
         "Usage:\n"
-        "  vpad backends\n"
-        "  vpad validate --scenario PATH [--remap SPEC | --remap-file PATH] [--quiet]\n"
-        "  vpad remap --scenario PATH (--remap SPEC | --remap-file PATH) [--output PATH] [--quiet]\n"
-        "  vpad expect --scenario PATH --expected PATH [--update]\n"
+        "  padrig backends\n"
+        "  padrig validate --scenario PATH [--remap SPEC | --remap-file PATH] [--quiet]\n"
+        "  padrig remap --scenario PATH (--remap SPEC | --remap-file PATH) [--output PATH] [--quiet]\n"
+        "  padrig expect --scenario PATH --expected PATH [--update]\n"
         "              [--remap SPEC | --remap-file PATH] [--quiet]\n"
-        "  vpad play --scenario PATH [--backend SPEC] [--remap SPEC | --remap-file PATH]\n"
+        "  padrig play --scenario PATH [--backend SPEC] [--remap SPEC | --remap-file PATH]\n"
         "            [--realtime] [--speed F] [--repeat N | --loop] [--quiet]\n"
-        "  vpad demo [--backend SPEC] [--remap SPEC | --remap-file PATH]\n"
+        "  padrig demo [--backend SPEC] [--remap SPEC | --remap-file PATH]\n"
         "            [--realtime] [--speed F] [--repeat N | --loop] [--quiet]\n"
-        "  vpad doctor\n"
-        "  vpad version\n"
+        "  padrig doctor\n"
+        "  padrig version\n"
         "\n"
         "Playback control:\n"
         "  --realtime paces events by scenario timestamps; --speed F scales that clock.\n"
@@ -63,7 +63,7 @@ static void usage(FILE *out) {
         "  map only between LT and RT. Events are remapped before backend output.\n"
         "  --remap-file reads the same SRC=DST pairs from a UTF-8 file (one or more\n"
         "  per line; commas optional; blank lines and # comments ignored).\n"
-        "  'vpad remap' writes the mapped scenario as canonical JSONL instead of playing it.\n"
+        "  'padrig remap' writes the mapped scenario as canonical JSONL instead of playing it.\n"
         "\n"
         "Backend specs:\n"
         "  dump[:path]        human-readable trace (default stdout)\n"
@@ -73,7 +73,7 @@ static void usage(FILE *out) {
         "  ojd[:profile]      macOS virtual gamepad via OpenJoystickDriver endpoint\n"
         "  iohid              experimental virtual HID gamepad (macOS, entitlement required)\n"
         "  null               discard events\n",
-        VPAD_VERSION);
+        PADRIG_VERSION);
 }
 
 static void sleep_until(const struct timespec *start, double target_s) {
@@ -171,17 +171,17 @@ static int parse_positive_uint(const char *s, unsigned *out) {
     return 1;
 }
 
-static int scenario_has_duration(const vpad_scenario_t *sc) {
+static int scenario_has_duration(const padrig_scenario_t *sc) {
     return sc && sc->count > 0 && sc->events[sc->count - 1].time_s > 0.0;
 }
 
-static int load_remap_config(const char *spec, const char *file, vpad_remap_t *remap,
+static int load_remap_config(const char *spec, const char *file, padrig_remap_t *remap,
                              int *has_remap) {
-    vpad_remap_init(remap);
+    padrig_remap_init(remap);
     *has_remap = 0;
     if (!spec && !file) return 0;
     if (spec && file) {
-        fprintf(stderr, "vpad: use either --remap SPEC or --remap-file PATH, not both\n");
+        fprintf(stderr, "padrig: use either --remap SPEC or --remap-file PATH, not both\n");
         return 2;
     }
     char rerr[256];
@@ -189,18 +189,18 @@ static int load_remap_config(const char *spec, const char *file, vpad_remap_t *r
         char ferr[256];
         char *text = read_remap_file(file, ferr, sizeof(ferr));
         if (!text) {
-            fprintf(stderr, "vpad: %s\n", ferr);
+            fprintf(stderr, "padrig: %s\n", ferr);
             return 2;
         }
-        bool ok = vpad_remap_parse(remap, text, rerr, sizeof(rerr));
+        bool ok = padrig_remap_parse(remap, text, rerr, sizeof(rerr));
         free(text);
         if (!ok) {
-            fprintf(stderr, "vpad: invalid --remap-file: %s\n", rerr);
+            fprintf(stderr, "padrig: invalid --remap-file: %s\n", rerr);
             return 2;
         }
     } else {
-        if (!vpad_remap_parse(remap, spec, rerr, sizeof(rerr))) {
-            fprintf(stderr, "vpad: invalid --remap: %s\n", rerr);
+        if (!padrig_remap_parse(remap, spec, rerr, sizeof(rerr))) {
+            fprintf(stderr, "padrig: invalid --remap: %s\n", rerr);
             return 2;
         }
     }
@@ -209,10 +209,10 @@ static int load_remap_config(const char *spec, const char *file, vpad_remap_t *r
 }
 
 static int cmd_backends(void) {
-    size_t n = vpad_backend_count();
+    size_t n = padrig_backend_count();
     printf("Backends (%zu):\n", n);
     for (size_t i = 0; i < n; i++) {
-        const vpad_backend_info_t *info = vpad_backend_info(i);
+        const padrig_backend_info_t *info = padrig_backend_info(i);
         if (!info) continue;
         printf("  %-8s %s\n", info->name, info->summary);
         printf("           example: --backend %s\n", info->spec_example);
@@ -233,30 +233,30 @@ static int cmd_validate(int argc, char **argv) {
         v = opt_value(argc, argv, &i, "--remap-file");
         if (v) { remap_file = v; continue; }
         if (strcmp(argv[i], "--quiet") == 0) { quiet = 1; continue; }
-        fprintf(stderr, "vpad: validate: unknown argument \"%s\"\n", argv[i]);
+        fprintf(stderr, "padrig: validate: unknown argument \"%s\"\n", argv[i]);
         return 2;
     }
     if (!path) {
-        fprintf(stderr, "vpad: validate requires --scenario PATH\n");
+        fprintf(stderr, "padrig: validate requires --scenario PATH\n");
         return 2;
     }
-    vpad_remap_t remap;
+    padrig_remap_t remap;
     int has_remap = 0;
     int rrc = load_remap_config(remap_spec, remap_file, &remap, &has_remap);
     if (rrc != 0) return rrc;
-    vpad_scenario_t sc;
+    padrig_scenario_t sc;
     char err[512];
-    if (!vpad_scenario_load(path, &sc, err, sizeof(err))) {
-        fprintf(stderr, "vpad: %s\n", err);
+    if (!padrig_scenario_load(path, &sc, err, sizeof(err))) {
+        fprintf(stderr, "padrig: %s\n", err);
         return 1;
     }
     if (!quiet) printf("ok: %zu events in %s\n", sc.count, path);
-    vpad_scenario_free(&sc);
+    padrig_scenario_free(&sc);
     return 0;
 }
 
-static int run_playback(vpad_backend_t *backend, const char *backend_spec,
-                        const vpad_scenario_t *sc, const vpad_remap_t *remap,
+static int run_playback(padrig_backend_t *backend, const char *backend_spec,
+                        const padrig_scenario_t *sc, const padrig_remap_t *remap,
                         const play_options_t *opts) {
     struct sigaction sa, old_int, old_term;
     memset(&sa, 0, sizeof(sa));
@@ -266,8 +266,8 @@ static int run_playback(vpad_backend_t *backend, const char *backend_spec,
     int saved_int = sigaction(SIGINT, &sa, &old_int) == 0;
     int saved_term = sigaction(SIGTERM, &sa, &old_term) == 0;
 
-    vpad_device_t dev;
-    vpad_device_init(&dev, 0);
+    padrig_device_t dev;
+    padrig_device_init(&dev, 0);
     struct timespec start;
     clock_gettime(CLOCK_MONOTONIC, &start);
 
@@ -280,48 +280,48 @@ static int run_playback(vpad_backend_t *backend, const char *backend_spec,
         if (g_stop_signal) break;
         for (size_t i = 0; i < sc->count; i++) {
             if (g_stop_signal) break;
-            vpad_event_t mapped = sc->events[i];
-            if (remap && !vpad_remap_apply_event(remap, &mapped)) {
-                fprintf(stderr, "vpad: remap failed at t=%.3fs (event #%zu)\n",
+            padrig_event_t mapped = sc->events[i];
+            if (remap && !padrig_remap_apply_event(remap, &mapped)) {
+                fprintf(stderr, "padrig: remap failed at t=%.3fs (event #%zu)\n",
                         base + mapped.time_s, i + 1);
                 rc = 1;
                 break;
             }
             mapped.time_s += base;
-            const vpad_event_t *ev = &mapped;
+            const padrig_event_t *ev = &mapped;
             if (opts->realtime) {
                 sleep_until(&start, ev->time_s / opts->speed);
                 if (g_stop_signal) break;
             }
             bool emit_update = false;
-            vpad_scenario_apply(ev, &dev, &emit_update);
+            padrig_scenario_apply(ev, &dev, &emit_update);
             int brc = 0;
             switch (ev->type) {
-                case VPAD_EVENT_CONNECT:
-                    brc = vpad_backend_connect(backend, ev->time_s, &dev);
+                case PADRIG_EVENT_CONNECT:
+                    brc = padrig_backend_connect(backend, ev->time_s, &dev);
                     break;
-                case VPAD_EVENT_DISCONNECT:
-                    brc = vpad_backend_disconnect(backend, ev->time_s, &dev);
+                case PADRIG_EVENT_DISCONNECT:
+                    brc = padrig_backend_disconnect(backend, ev->time_s, &dev);
                     break;
-                case VPAD_EVENT_PRESS:
-                case VPAD_EVENT_RELEASE:
-                case VPAD_EVENT_BUTTON:
-                case VPAD_EVENT_TRIGGER:
-                case VPAD_EVENT_STICK:
-                case VPAD_EVENT_NEUTRAL:
+                case PADRIG_EVENT_PRESS:
+                case PADRIG_EVENT_RELEASE:
+                case PADRIG_EVENT_BUTTON:
+                case PADRIG_EVENT_TRIGGER:
+                case PADRIG_EVENT_STICK:
+                case PADRIG_EVENT_NEUTRAL:
                     if (emit_update && dev.connected) {
-                        brc = vpad_backend_update(backend, ev->time_s, &dev);
+                        brc = padrig_backend_update(backend, ev->time_s, &dev);
                         updates++;
                     }
-                    if (ev->type == VPAD_EVENT_PRESS || ev->type == VPAD_EVENT_RELEASE ||
-                        ev->type == VPAD_EVENT_BUTTON) {
+                    if (ev->type == PADRIG_EVENT_PRESS || ev->type == PADRIG_EVENT_RELEASE ||
+                        ev->type == PADRIG_EVENT_BUTTON) {
                         edges++;
                     }
                     break;
             }
             processed++;
             if (brc != 0) {
-                fprintf(stderr, "vpad: backend \"%s\" failed at t=%.3fs (event #%zu)\n",
+                fprintf(stderr, "padrig: backend \"%s\" failed at t=%.3fs (event #%zu)\n",
                         backend_spec, ev->time_s, i + 1);
                 rc = 1;
                 break;
@@ -332,7 +332,7 @@ static int run_playback(vpad_backend_t *backend, const char *backend_spec,
         base += duration;
     }
 
-    vpad_backend_close(backend);
+    padrig_backend_close(backend);
     int stop_sig = (int)g_stop_signal;
     if (saved_int) sigaction(SIGINT, &old_int, NULL);
     if (saved_term) sigaction(SIGTERM, &old_term, NULL);
@@ -341,14 +341,14 @@ static int run_playback(vpad_backend_t *backend, const char *backend_spec,
     if (!opts->quiet) {
         if (rc == 0 && stop_sig != 0) {
             fprintf(stderr,
-                    "vpad: stopped after %u passes (%zu events, %u updates, %u button edges) via %s\n",
+                    "padrig: stopped after %u passes (%zu events, %u updates, %u button edges) via %s\n",
                     passes, processed, updates, edges, backend_spec);
         } else if (passes > 1) {
             fprintf(stderr,
-                    "vpad: played %zu events in %u passes (%u updates, %u button edges) via %s\n",
+                    "padrig: played %zu events in %u passes (%u updates, %u button edges) via %s\n",
                     processed, passes, updates, edges, backend_spec);
         } else {
-            fprintf(stderr, "vpad: played %zu events (%u updates, %u button edges) via %s\n",
+            fprintf(stderr, "padrig: played %zu events (%u updates, %u button edges) via %s\n",
                     processed, updates, edges, backend_spec);
         }
     }
@@ -356,12 +356,12 @@ static int run_playback(vpad_backend_t *backend, const char *backend_spec,
     return stop_sig ? 128 + stop_sig : 0;
 }
 
-static int play_loaded(const vpad_scenario_t *sc, const char *backend_spec,
-                       const vpad_remap_t *remap, const play_options_t *opts) {
+static int play_loaded(const padrig_scenario_t *sc, const char *backend_spec,
+                       const padrig_remap_t *remap, const play_options_t *opts) {
     char err[512];
-    vpad_backend_t *backend = vpad_backend_open(backend_spec, err, sizeof(err));
+    padrig_backend_t *backend = padrig_backend_open(backend_spec, err, sizeof(err));
     if (!backend) {
-        fprintf(stderr, "vpad: %s\n", err);
+        fprintf(stderr, "padrig: %s\n", err);
         return 1;
     }
     return run_playback(backend, backend_spec, sc, remap, opts);
@@ -388,7 +388,7 @@ static int cmd_play(int argc, char **argv) {
             char *end = NULL;
             opts.speed = strtod(v, &end);
             if (!end || end == v || *end || !isfinite(opts.speed) || opts.speed <= 0.0) {
-                fprintf(stderr, "vpad: invalid --speed \"%s\" (must be > 0 and finite)\n", v);
+                fprintf(stderr, "padrig: invalid --speed \"%s\" (must be > 0 and finite)\n", v);
                 return 2;
             }
             continue;
@@ -396,7 +396,7 @@ static int cmd_play(int argc, char **argv) {
         v = opt_value(argc, argv, &i, "--repeat");
         if (v) {
             if (!parse_positive_uint(v, &opts.repeat)) {
-                fprintf(stderr, "vpad: invalid --repeat \"%s\" (must be an integer >= 1)\n", v);
+                fprintf(stderr, "padrig: invalid --repeat \"%s\" (must be an integer >= 1)\n", v);
                 return 2;
             }
             repeat_given = 1;
@@ -405,41 +405,41 @@ static int cmd_play(int argc, char **argv) {
         if (strcmp(argv[i], "--realtime") == 0) { opts.realtime = 1; continue; }
         if (strcmp(argv[i], "--loop") == 0) { opts.loop = 1; continue; }
         if (strcmp(argv[i], "--quiet") == 0) { opts.quiet = 1; continue; }
-        fprintf(stderr, "vpad: play: unknown argument \"%s\"\n", argv[i]);
+        fprintf(stderr, "padrig: play: unknown argument \"%s\"\n", argv[i]);
         return 2;
     }
     if (opts.loop && repeat_given) {
-        fprintf(stderr, "vpad: use either --repeat N or --loop, not both\n");
+        fprintf(stderr, "padrig: use either --repeat N or --loop, not both\n");
         return 2;
     }
     if (!path) {
-        fprintf(stderr, "vpad: play requires --scenario PATH\n");
+        fprintf(stderr, "padrig: play requires --scenario PATH\n");
         return 2;
     }
-    vpad_remap_t remap;
+    padrig_remap_t remap;
     int has_remap = 0;
     int rrc = load_remap_config(remap_spec, remap_file, &remap, &has_remap);
     if (rrc != 0) return rrc;
-    vpad_scenario_t sc;
+    padrig_scenario_t sc;
     char err[512];
-    if (!vpad_scenario_load(path, &sc, err, sizeof(err))) {
-        fprintf(stderr, "vpad: %s\n", err);
+    if (!padrig_scenario_load(path, &sc, err, sizeof(err))) {
+        fprintf(stderr, "padrig: %s\n", err);
         return 1;
     }
     if (opts.loop && !scenario_has_duration(&sc)) {
-        fprintf(stderr, "vpad: --loop requires a scenario with a positive duration\n");
-        vpad_scenario_free(&sc);
+        fprintf(stderr, "padrig: --loop requires a scenario with a positive duration\n");
+        padrig_scenario_free(&sc);
         return 2;
     }
     int rc = play_loaded(&sc, backend_spec, has_remap ? &remap : NULL, &opts);
-    vpad_scenario_free(&sc);
+    padrig_scenario_free(&sc);
     return rc;
 }
 
-static int push_event(vpad_scenario_t *sc, double t, vpad_event_type_t type, int index,
-                      vpad_button_t button, bool pressed, bool right, uint8_t trigger,
+static int push_event(padrig_scenario_t *sc, double t, padrig_event_type_t type, int index,
+                      padrig_button_t button, bool pressed, bool right, uint8_t trigger,
                       double x, double y) {
-    vpad_event_t ev;
+    padrig_event_t ev;
     memset(&ev, 0, sizeof(ev));
     ev.time_s = t;
     ev.type = type;
@@ -450,7 +450,7 @@ static int push_event(vpad_scenario_t *sc, double t, vpad_event_type_t type, int
     ev.trigger = trigger;
     ev.x = x;
     ev.y = y;
-    return vpad_scenario_push(sc, &ev) ? 0 : -1;
+    return padrig_scenario_push(sc, &ev) ? 0 : -1;
 }
 
 static int cmd_demo(int argc, char **argv) {
@@ -471,7 +471,7 @@ static int cmd_demo(int argc, char **argv) {
             char *end = NULL;
             opts.speed = strtod(v, &end);
             if (!end || end == v || *end || !isfinite(opts.speed) || opts.speed <= 0.0) {
-                fprintf(stderr, "vpad: invalid --speed \"%s\" (must be > 0 and finite)\n", v);
+                fprintf(stderr, "padrig: invalid --speed \"%s\" (must be > 0 and finite)\n", v);
                 return 2;
             }
             continue;
@@ -479,7 +479,7 @@ static int cmd_demo(int argc, char **argv) {
         v = opt_value(argc, argv, &i, "--repeat");
         if (v) {
             if (!parse_positive_uint(v, &opts.repeat)) {
-                fprintf(stderr, "vpad: invalid --repeat \"%s\" (must be an integer >= 1)\n", v);
+                fprintf(stderr, "padrig: invalid --repeat \"%s\" (must be an integer >= 1)\n", v);
                 return 2;
             }
             repeat_given = 1;
@@ -488,43 +488,43 @@ static int cmd_demo(int argc, char **argv) {
         if (strcmp(argv[i], "--realtime") == 0) { opts.realtime = 1; continue; }
         if (strcmp(argv[i], "--loop") == 0) { opts.loop = 1; continue; }
         if (strcmp(argv[i], "--quiet") == 0) { opts.quiet = 1; continue; }
-        fprintf(stderr, "vpad: demo: unknown argument \"%s\"\n", argv[i]);
+        fprintf(stderr, "padrig: demo: unknown argument \"%s\"\n", argv[i]);
         return 2;
     }
     if (opts.loop && repeat_given) {
-        fprintf(stderr, "vpad: use either --repeat N or --loop, not both\n");
+        fprintf(stderr, "padrig: use either --repeat N or --loop, not both\n");
         return 2;
     }
-    vpad_remap_t remap;
+    padrig_remap_t remap;
     int has_remap = 0;
     int rrc = load_remap_config(remap_spec, remap_file, &remap, &has_remap);
     if (rrc != 0) return rrc;
-    vpad_scenario_t sc;
+    padrig_scenario_t sc;
     memset(&sc, 0, sizeof(sc));
     int ok = 0;
-    ok |= push_event(&sc, 0.000, VPAD_EVENT_CONNECT, 0, VPAD_BUTTON_A, false, false, 0, 0, 0);
-    ok |= push_event(&sc, 0.050, VPAD_EVENT_NEUTRAL, 0, VPAD_BUTTON_A, false, false, 0, 0, 0);
-    ok |= push_event(&sc, 0.100, VPAD_EVENT_PRESS, 0, VPAD_BUTTON_A, true, false, 0, 0, 0);
-    ok |= push_event(&sc, 0.250, VPAD_EVENT_RELEASE, 0, VPAD_BUTTON_A, false, false, 0, 0, 0);
-    ok |= push_event(&sc, 0.300, VPAD_EVENT_TRIGGER, 0, VPAD_BUTTON_A, false, false, 128, 0, 0);
-    ok |= push_event(&sc, 0.400, VPAD_EVENT_STICK, 0, VPAD_BUTTON_A, false, false, 0, 0.75, -0.25);
-    ok |= push_event(&sc, 0.500, VPAD_EVENT_NEUTRAL, 0, VPAD_BUTTON_A, false, false, 0, 0, 0);
-    ok |= push_event(&sc, 0.600, VPAD_EVENT_DISCONNECT, 0, VPAD_BUTTON_A, false, false, 0, 0, 0);
+    ok |= push_event(&sc, 0.000, PADRIG_EVENT_CONNECT, 0, PADRIG_BUTTON_A, false, false, 0, 0, 0);
+    ok |= push_event(&sc, 0.050, PADRIG_EVENT_NEUTRAL, 0, PADRIG_BUTTON_A, false, false, 0, 0, 0);
+    ok |= push_event(&sc, 0.100, PADRIG_EVENT_PRESS, 0, PADRIG_BUTTON_A, true, false, 0, 0, 0);
+    ok |= push_event(&sc, 0.250, PADRIG_EVENT_RELEASE, 0, PADRIG_BUTTON_A, false, false, 0, 0, 0);
+    ok |= push_event(&sc, 0.300, PADRIG_EVENT_TRIGGER, 0, PADRIG_BUTTON_A, false, false, 128, 0, 0);
+    ok |= push_event(&sc, 0.400, PADRIG_EVENT_STICK, 0, PADRIG_BUTTON_A, false, false, 0, 0.75, -0.25);
+    ok |= push_event(&sc, 0.500, PADRIG_EVENT_NEUTRAL, 0, PADRIG_BUTTON_A, false, false, 0, 0, 0);
+    ok |= push_event(&sc, 0.600, PADRIG_EVENT_DISCONNECT, 0, PADRIG_BUTTON_A, false, false, 0, 0, 0);
     if (ok != 0) {
-        fprintf(stderr, "vpad: demo: out of memory\n");
-        vpad_scenario_free(&sc);
+        fprintf(stderr, "padrig: demo: out of memory\n");
+        padrig_scenario_free(&sc);
         return 1;
     }
     int rc = play_loaded(&sc, backend_spec, has_remap ? &remap : NULL, &opts);
-    vpad_scenario_free(&sc);
+    padrig_scenario_free(&sc);
     return rc;
 }
 
-static int format_mapped_event(const vpad_remap_t *remap, const vpad_event_t *src,
+static int format_mapped_event(const padrig_remap_t *remap, const padrig_event_t *src,
                                char *buf, size_t cap) {
-    vpad_event_t ev = *src;
-    if (!vpad_remap_apply_event(remap, &ev)) return -1;
-    return vpad_event_format_json(&ev, buf, cap);
+    padrig_event_t ev = *src;
+    if (!padrig_remap_apply_event(remap, &ev)) return -1;
+    return padrig_event_format_json(&ev, buf, cap);
 }
 
 static int cmd_remap(int argc, char **argv) {
@@ -543,26 +543,26 @@ static int cmd_remap(int argc, char **argv) {
         v = opt_value(argc, argv, &i, "--output");
         if (v) { output = v; continue; }
         if (strcmp(argv[i], "--quiet") == 0) { quiet = 1; continue; }
-        fprintf(stderr, "vpad: remap: unknown argument \"%s\"\n", argv[i]);
+        fprintf(stderr, "padrig: remap: unknown argument \"%s\"\n", argv[i]);
         return 2;
     }
     if (!path) {
-        fprintf(stderr, "vpad: remap requires --scenario PATH\n");
+        fprintf(stderr, "padrig: remap requires --scenario PATH\n");
         return 2;
     }
     if (!remap_spec && !remap_file) {
-        fprintf(stderr, "vpad: remap requires --remap SPEC or --remap-file PATH\n");
+        fprintf(stderr, "padrig: remap requires --remap SPEC or --remap-file PATH\n");
         return 2;
     }
-    vpad_remap_t remap;
+    padrig_remap_t remap;
     int has_remap = 0;
     int rrc = load_remap_config(remap_spec, remap_file, &remap, &has_remap);
     if (rrc != 0) return rrc;
 
-    vpad_scenario_t sc;
+    padrig_scenario_t sc;
     char err[512];
-    if (!vpad_scenario_load(path, &sc, err, sizeof(err))) {
-        fprintf(stderr, "vpad: %s\n", err);
+    if (!padrig_scenario_load(path, &sc, err, sizeof(err))) {
+        fprintf(stderr, "padrig: %s\n", err);
         return 1;
     }
 
@@ -570,8 +570,8 @@ static int cmd_remap(int argc, char **argv) {
     char line[512];
     for (size_t i = 0; i < sc.count; i++) {
         if (format_mapped_event(&remap, &sc.events[i], line, sizeof(line)) < 0) {
-            fprintf(stderr, "vpad: remap: cannot format event #%zu\n", i + 1);
-            vpad_scenario_free(&sc);
+            fprintf(stderr, "padrig: remap: cannot format event #%zu\n", i + 1);
+            padrig_scenario_free(&sc);
             return 1;
         }
     }
@@ -582,8 +582,8 @@ static int cmd_remap(int argc, char **argv) {
     if (!to_stdout) {
         fp = fopen(output, "w");
         if (!fp) {
-            fprintf(stderr, "vpad: cannot open %s for writing: %s\n", output, strerror(errno));
-            vpad_scenario_free(&sc);
+            fprintf(stderr, "padrig: cannot open %s for writing: %s\n", output, strerror(errno));
+            padrig_scenario_free(&sc);
             return 1;
         }
     }
@@ -593,24 +593,24 @@ static int cmd_remap(int argc, char **argv) {
     for (size_t i = 0; i < sc.count; i++) {
         if (format_mapped_event(&remap, &sc.events[i], line, sizeof(line)) < 0 ||
             fprintf(fp, "%s\n", line) < 0) {
-            fprintf(stderr, "vpad: remap: failed writing %s\n", dest);
+            fprintf(stderr, "padrig: remap: failed writing %s\n", dest);
             rc = 1;
             break;
         }
         written++;
     }
     if (rc == 0 && fflush(fp) != 0) {
-        fprintf(stderr, "vpad: remap: failed writing %s\n", dest);
+        fprintf(stderr, "padrig: remap: failed writing %s\n", dest);
         rc = 1;
     }
     if (!to_stdout && fclose(fp) != 0 && rc == 0) {
-        fprintf(stderr, "vpad: remap: failed closing %s\n", output);
+        fprintf(stderr, "padrig: remap: failed closing %s\n", output);
         rc = 1;
     }
     if (rc == 0 && !quiet) {
-        fprintf(stderr, "vpad: remapped %zu events -> %s\n", written, dest);
+        fprintf(stderr, "padrig: remapped %zu events -> %s\n", written, dest);
     }
-    vpad_scenario_free(&sc);
+    padrig_scenario_free(&sc);
     return rc;
 }
 
@@ -709,10 +709,10 @@ static bool compare_wire_jsonl(const char *expected, size_t expected_len,
             (el_len == 0 || memcmp(el, al, el_len) == 0)) {
             continue;
         }
-        fprintf(stderr, "vpad: expect: mismatch at line %zu\n", line_no);
+        fprintf(stderr, "padrig: expect: mismatch at line %zu\n", line_no);
         print_snapshot_line(stderr, "expected", el, el_len, has_e);
         print_snapshot_line(stderr, "actual", al, al_len, has_a);
-        fprintf(stderr, "vpad: expect: %s differs (run with --update to rewrite it)\n",
+        fprintf(stderr, "padrig: expect: %s differs (run with --update to rewrite it)\n",
                 expected_path);
         return false;
     }
@@ -743,25 +743,25 @@ static int cmd_expect(int argc, char **argv) {
         if (v) { remap_file = v; continue; }
         if (strcmp(argv[i], "--update") == 0) { update = 1; continue; }
         if (strcmp(argv[i], "--quiet") == 0) { quiet = 1; continue; }
-        fprintf(stderr, "vpad: expect: unknown argument \"%s\"\n", argv[i]);
+        fprintf(stderr, "padrig: expect: unknown argument \"%s\"\n", argv[i]);
         return 2;
     }
     if (!path) {
-        fprintf(stderr, "vpad: expect requires --scenario PATH\n");
+        fprintf(stderr, "padrig: expect requires --scenario PATH\n");
         return 2;
     }
     if (!expected_path) {
-        fprintf(stderr, "vpad: expect requires --expected PATH\n");
+        fprintf(stderr, "padrig: expect requires --expected PATH\n");
         return 2;
     }
-    vpad_remap_t remap;
+    padrig_remap_t remap;
     int has_remap = 0;
     int rrc = load_remap_config(remap_spec, remap_file, &remap, &has_remap);
     if (rrc != 0) return rrc;
-    vpad_scenario_t sc;
+    padrig_scenario_t sc;
     char err[512];
-    if (!vpad_scenario_load(path, &sc, err, sizeof(err))) {
-        fprintf(stderr, "vpad: %s\n", err);
+    if (!padrig_scenario_load(path, &sc, err, sizeof(err))) {
+        fprintf(stderr, "padrig: %s\n", err);
         return 1;
     }
 
@@ -769,16 +769,16 @@ static int cmd_expect(int argc, char **argv) {
      * lines here: snapshots stay tied to the public backend contract. */
     char *actual = NULL;
     size_t actual_len = 0;
-    vpad_backend_t *capture = vpad_backend_jsonl_capture_open(
+    padrig_backend_t *capture = padrig_backend_jsonl_capture_open(
         &actual, &actual_len, err, sizeof(err));
     if (!capture) {
-        fprintf(stderr, "vpad: %s\n", err);
-        vpad_scenario_free(&sc);
+        fprintf(stderr, "padrig: %s\n", err);
+        padrig_scenario_free(&sc);
         return 1;
     }
     play_options_t opts = {0, 1.0, 1, 1, 0};
     int rc = run_playback(capture, "jsonl", &sc, has_remap ? &remap : NULL, &opts);
-    vpad_scenario_free(&sc);
+    padrig_scenario_free(&sc);
     if (rc != 0) {
         free(actual);
         return rc;
@@ -787,14 +787,14 @@ static int cmd_expect(int argc, char **argv) {
     if (update) {
         FILE *fp = fopen(expected_path, "wb");
         if (!fp) {
-            fprintf(stderr, "vpad: cannot open %s for writing: %s\n", expected_path,
+            fprintf(stderr, "padrig: cannot open %s for writing: %s\n", expected_path,
                     strerror(errno));
             rc = 1;
         } else {
             size_t wrote = actual_len > 0 ? fwrite(actual, 1, actual_len, fp) : 0;
             int close_rc = fclose(fp);
             if (wrote != actual_len || close_rc != 0) {
-                fprintf(stderr, "vpad: failed writing %s\n", expected_path);
+                fprintf(stderr, "padrig: failed writing %s\n", expected_path);
                 rc = 1;
             } else if (!quiet) {
                 printf("updated: %zu wire lines -> %s\n",
@@ -806,7 +806,7 @@ static int cmd_expect(int argc, char **argv) {
         char ferr[256];
         char *expected = read_entire_file(expected_path, &expected_len, ferr, sizeof(ferr));
         if (!expected) {
-            fprintf(stderr, "vpad: %s\n", ferr);
+            fprintf(stderr, "padrig: %s\n", ferr);
             rc = 1;
         } else {
             if (compare_wire_jsonl(expected, expected_len, actual, actual_len, expected_path)) {
@@ -832,25 +832,25 @@ static int file_exists(const char *path) {
 }
 
 static int cmd_doctor(void) {
-    printf("vpad %s doctor\n", VPAD_VERSION);
+    printf("padrig %s doctor\n", PADRIG_VERSION);
     printf("  scenario format : JSONL, flat objects (docs/scenario-format.md)\n");
     printf("  wire protocol   : gpd_connect / gpd_update / gpd_disconnect\n");
-    printf("  remapping       : --remap SPEC | --remap-file PATH; 'vpad remap' writes mapped JSONL\n");
-    printf("  assertions      : 'vpad expect --scenario PATH --expected WIRE.jsonl [--update]'\n");
-    printf("  backends        : %zu registered\n", vpad_backend_count());
-    for (size_t i = 0; i < vpad_backend_count(); i++) {
-        const vpad_backend_info_t *info = vpad_backend_info(i);
+    printf("  remapping       : --remap SPEC | --remap-file PATH; 'padrig remap' writes mapped JSONL\n");
+    printf("  assertions      : 'padrig expect --scenario PATH --expected WIRE.jsonl [--update]'\n");
+    printf("  backends        : %zu registered\n", padrig_backend_count());
+    for (size_t i = 0; i < padrig_backend_count(); i++) {
+        const padrig_backend_info_t *info = padrig_backend_info(i);
         if (info) printf("    - %-8s %s\n", info->name, info->summary);
     }
     if (file_exists("examples/press_a.jsonl")) {
-        vpad_scenario_t sc;
+        padrig_scenario_t sc;
         char err[512];
-        if (!vpad_scenario_load("examples/press_a.jsonl", &sc, err, sizeof(err))) {
+        if (!padrig_scenario_load("examples/press_a.jsonl", &sc, err, sizeof(err))) {
             printf("  examples        : FAILED (%s)\n", err);
             return 1;
         }
         printf("  examples        : examples/press_a.jsonl ok (%zu events)\n", sc.count);
-        vpad_scenario_free(&sc);
+        padrig_scenario_free(&sc);
     } else {
         printf("  examples        : (run from repository root to validate examples/)\n");
     }
@@ -872,13 +872,13 @@ int main(int argc, char **argv) {
     if (strcmp(cmd, "demo") == 0) return cmd_demo(argc - 2, argv + 2);
     if (strcmp(cmd, "doctor") == 0) return cmd_doctor();
     if (strcmp(cmd, "version") == 0 || strcmp(cmd, "--version") == 0) {
-        printf("vpad %s\n", VPAD_VERSION);
+        printf("padrig %s\n", PADRIG_VERSION);
         return 0;
     }
     if (strcmp(cmd, "help") == 0 || strcmp(cmd, "--help") == 0 || strcmp(cmd, "-h") == 0) {
         usage(stdout);
         return 0;
     }
-    fprintf(stderr, "vpad: unknown command \"%s\" (run 'vpad --help')\n", cmd);
+    fprintf(stderr, "padrig: unknown command \"%s\" (run 'padrig --help')\n", cmd);
     return 2;
 }

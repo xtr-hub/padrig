@@ -1,4 +1,4 @@
-#include "vpad/scenario.h"
+#include "padrig/scenario.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -8,7 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define VPAD_LINE_MAX 4096
+#define PADRIG_LINE_MAX 4096
 
 static void set_error(char *err, size_t errcap, const char *fmt, ...) {
     if (!err || errcap == 0) return;
@@ -90,11 +90,11 @@ static bool get_bool(const char *line, const char *key, bool *out) {
     return false;
 }
 
-bool vpad_scenario_push(vpad_scenario_t *scenario, const vpad_event_t *event) {
+bool padrig_scenario_push(padrig_scenario_t *scenario, const padrig_event_t *event) {
     if (!scenario || !event) return false;
     if (scenario->count == scenario->capacity) {
         size_t next = scenario->capacity ? scenario->capacity * 2 : 16;
-        vpad_event_t *grown = realloc(scenario->events, next * sizeof(*grown));
+        padrig_event_t *grown = realloc(scenario->events, next * sizeof(*grown));
         if (!grown) return false;
         scenario->events = grown;
         scenario->capacity = next;
@@ -103,7 +103,7 @@ bool vpad_scenario_push(vpad_scenario_t *scenario, const vpad_event_t *event) {
     return true;
 }
 
-void vpad_scenario_free(vpad_scenario_t *scenario) {
+void padrig_scenario_free(padrig_scenario_t *scenario) {
     if (!scenario) return;
     free(scenario->events);
     scenario->events = NULL;
@@ -111,7 +111,7 @@ void vpad_scenario_free(vpad_scenario_t *scenario) {
     scenario->capacity = 0;
 }
 
-static bool parse_line(const char *line, int lineno, vpad_event_t *ev, char *err,
+static bool parse_line(const char *line, int lineno, padrig_event_t *ev, char *err,
                        size_t errcap) {
     memset(ev, 0, sizeof(*ev));
     char op[32];
@@ -138,11 +138,11 @@ static bool parse_line(const char *line, int lineno, vpad_event_t *ev, char *err
     }
 
     if (strcmp(op, "connect") == 0) {
-        ev->type = VPAD_EVENT_CONNECT;
+        ev->type = PADRIG_EVENT_CONNECT;
     } else if (strcmp(op, "disconnect") == 0) {
-        ev->type = VPAD_EVENT_DISCONNECT;
+        ev->type = PADRIG_EVENT_DISCONNECT;
     } else if (strcmp(op, "neutral") == 0) {
-        ev->type = VPAD_EVENT_NEUTRAL;
+        ev->type = PADRIG_EVENT_NEUTRAL;
     } else if (strcmp(op, "press") == 0 || strcmp(op, "release") == 0 ||
                strcmp(op, "button") == 0) {
         char name[48];
@@ -150,18 +150,18 @@ static bool parse_line(const char *line, int lineno, vpad_event_t *ev, char *err
             set_error(err, errcap, "line %d: \"%s\" needs string \"button\"", lineno, op);
             return false;
         }
-        if (!vpad_button_from_name(name, &ev->button)) {
+        if (!padrig_button_from_name(name, &ev->button)) {
             set_error(err, errcap, "line %d: unknown button \"%s\"", lineno, name);
             return false;
         }
         if (strcmp(op, "press") == 0) {
-            ev->type = VPAD_EVENT_PRESS;
+            ev->type = PADRIG_EVENT_PRESS;
             ev->pressed = true;
         } else if (strcmp(op, "release") == 0) {
-            ev->type = VPAD_EVENT_RELEASE;
+            ev->type = PADRIG_EVENT_RELEASE;
             ev->pressed = false;
         } else {
-            ev->type = VPAD_EVENT_BUTTON;
+            ev->type = PADRIG_EVENT_BUTTON;
             if (!get_bool(line, "pressed", &ev->pressed)) {
                 set_error(err, errcap, "line %d: \"button\" needs boolean \"pressed\"", lineno);
                 return false;
@@ -188,7 +188,7 @@ static bool parse_line(const char *line, int lineno, vpad_event_t *ev, char *err
             set_error(err, errcap, "line %d: trigger needs numeric \"value\" in 0..255", lineno);
             return false;
         }
-        ev->type = VPAD_EVENT_TRIGGER;
+        ev->type = PADRIG_EVENT_TRIGGER;
         ev->trigger = (uint8_t)(value + 0.5);
     } else if (strcmp(op, "stick") == 0) {
         char stick[16];
@@ -213,7 +213,7 @@ static bool parse_line(const char *line, int lineno, vpad_event_t *ev, char *err
             set_error(err, errcap, "line %d: stick x/y must be in -1.0..1.0", lineno);
             return false;
         }
-        ev->type = VPAD_EVENT_STICK;
+        ev->type = PADRIG_EVENT_STICK;
     } else {
         set_error(err, errcap, "line %d: unknown op \"%s\"", lineno, op);
         return false;
@@ -221,7 +221,7 @@ static bool parse_line(const char *line, int lineno, vpad_event_t *ev, char *err
     return true;
 }
 
-bool vpad_scenario_load(const char *path, vpad_scenario_t *out, char *err, size_t errcap) {
+bool padrig_scenario_load(const char *path, padrig_scenario_t *out, char *err, size_t errcap) {
     if (!path || !out) {
         set_error(err, errcap, "invalid argument");
         return false;
@@ -233,7 +233,7 @@ bool vpad_scenario_load(const char *path, vpad_scenario_t *out, char *err, size_
         return false;
     }
 
-    char line[VPAD_LINE_MAX];
+    char line[PADRIG_LINE_MAX];
     int lineno = 0;
     double last_time = -1.0;
     while (fgets(line, sizeof(line), fp)) {
@@ -242,24 +242,24 @@ bool vpad_scenario_load(const char *path, vpad_scenario_t *out, char *err, size_
         while (*p && isspace((unsigned char)*p)) ++p;
         if (*p == '\0' || *p == '#') continue;
 
-        vpad_event_t ev;
+        padrig_event_t ev;
         if (!parse_line(p, lineno, &ev, err, errcap)) {
             fclose(fp);
-            vpad_scenario_free(out);
+            padrig_scenario_free(out);
             return false;
         }
         if (ev.time_s < last_time) {
             set_error(err, errcap, "line %d: timestamp %.6f goes backwards (previous %.6f)",
                       lineno, ev.time_s, last_time);
             fclose(fp);
-            vpad_scenario_free(out);
+            padrig_scenario_free(out);
             return false;
         }
         last_time = ev.time_s;
-        if (!vpad_scenario_push(out, &ev)) {
+        if (!padrig_scenario_push(out, &ev)) {
             set_error(err, errcap, "line %d: out of memory", lineno);
             fclose(fp);
-            vpad_scenario_free(out);
+            padrig_scenario_free(out);
             return false;
         }
     }
@@ -267,7 +267,7 @@ bool vpad_scenario_load(const char *path, vpad_scenario_t *out, char *err, size_
     return true;
 }
 
-void vpad_scenario_apply(const vpad_event_t *event, vpad_device_t *device, bool *emit_update) {
+void padrig_scenario_apply(const padrig_event_t *event, padrig_device_t *device, bool *emit_update) {
     bool emit = false;
     if (!event || !device) {
         if (emit_update) *emit_update = false;
@@ -275,77 +275,77 @@ void vpad_scenario_apply(const vpad_event_t *event, vpad_device_t *device, bool 
     }
 
     switch (event->type) {
-        case VPAD_EVENT_CONNECT:
+        case PADRIG_EVENT_CONNECT:
             device->index = event->index;
-            vpad_device_connect(device, true);
+            padrig_device_connect(device, true);
             break;
-        case VPAD_EVENT_DISCONNECT:
-            vpad_device_connect(device, false);
+        case PADRIG_EVENT_DISCONNECT:
+            padrig_device_connect(device, false);
             break;
-        case VPAD_EVENT_PRESS:
-            if (device->connected) vpad_device_set_button(device, event->button, true);
+        case PADRIG_EVENT_PRESS:
+            if (device->connected) padrig_device_set_button(device, event->button, true);
             emit = true;
             break;
-        case VPAD_EVENT_RELEASE:
-            if (device->connected) vpad_device_set_button(device, event->button, false);
+        case PADRIG_EVENT_RELEASE:
+            if (device->connected) padrig_device_set_button(device, event->button, false);
             emit = true;
             break;
-        case VPAD_EVENT_BUTTON:
-            if (device->connected) vpad_device_set_button(device, event->button, event->pressed);
+        case PADRIG_EVENT_BUTTON:
+            if (device->connected) padrig_device_set_button(device, event->button, event->pressed);
             emit = true;
             break;
-        case VPAD_EVENT_TRIGGER:
-            if (device->connected) vpad_device_set_trigger(device, event->right, event->trigger);
+        case PADRIG_EVENT_TRIGGER:
+            if (device->connected) padrig_device_set_trigger(device, event->right, event->trigger);
             emit = true;
             break;
-        case VPAD_EVENT_STICK:
-            if (device->connected) vpad_device_set_stick(device, event->right, event->x, event->y);
+        case PADRIG_EVENT_STICK:
+            if (device->connected) padrig_device_set_stick(device, event->right, event->x, event->y);
             emit = true;
             break;
-        case VPAD_EVENT_NEUTRAL:
-            if (device->connected) vpad_device_neutral(device);
+        case PADRIG_EVENT_NEUTRAL:
+            if (device->connected) padrig_device_neutral(device);
             emit = true;
             break;
     }
     if (emit_update) *emit_update = emit;
 }
 
-int vpad_event_format_json(const vpad_event_t *event, char *buf, size_t cap) {
+int padrig_event_format_json(const padrig_event_t *event, char *buf, size_t cap) {
     if (!event || !buf || cap == 0) return -1;
     buf[0] = '\0';
     if (!isfinite(event->time_s) || event->time_s < 0.0) return -1;
     if (event->index < 0 || event->index > 3) return -1;
     int n = -1;
     switch (event->type) {
-        case VPAD_EVENT_CONNECT:
+        case PADRIG_EVENT_CONNECT:
             n = snprintf(buf, cap, "{\"t\":%.9g,\"op\":\"connect\",\"index\":%d}",
                          event->time_s, event->index);
             break;
-        case VPAD_EVENT_DISCONNECT:
+        case PADRIG_EVENT_DISCONNECT:
             n = snprintf(buf, cap, "{\"t\":%.9g,\"op\":\"disconnect\",\"index\":%d}",
                          event->time_s, event->index);
             break;
-        case VPAD_EVENT_NEUTRAL:
+        case PADRIG_EVENT_NEUTRAL:
             n = snprintf(buf, cap, "{\"t\":%.9g,\"op\":\"neutral\"}", event->time_s);
             break;
-        case VPAD_EVENT_PRESS:
-        case VPAD_EVENT_RELEASE:
-            if ((int)event->button < 0 || (int)event->button >= (int)VPAD_BUTTON_COUNT) return -1;
+        case PADRIG_EVENT_PRESS:
+        case PADRIG_EVENT_RELEASE:
+            if ((int)event->button < 0 || (int)event->button >= (int)PADRIG_BUTTON_COUNT) return -1;
             n = snprintf(buf, cap, "{\"t\":%.9g,\"op\":\"%s\",\"button\":\"%s\"}",
-                         event->time_s, event->type == VPAD_EVENT_PRESS ? "press" : "release",
-                         vpad_button_name(event->button));
+                         event->time_s, event->type == PADRIG_EVENT_PRESS ? "press" : "release",
+                         padrig_button_name(event->button));
             break;
-        case VPAD_EVENT_BUTTON:
-            if ((int)event->button < 0 || (int)event->button >= (int)VPAD_BUTTON_COUNT) return -1;
+        case PADRIG_EVENT_BUTTON:
+            if ((int)event->button < 0 || (int)event->button >= (int)PADRIG_BUTTON_COUNT) return -1;
             n = snprintf(buf, cap, "{\"t\":%.9g,\"op\":\"button\",\"button\":\"%s\",\"pressed\":%s}",
-                         event->time_s, vpad_button_name(event->button),
+                         event->time_s, padrig_button_name(event->button),
                          event->pressed ? "true" : "false");
             break;
-        case VPAD_EVENT_TRIGGER:
+        case PADRIG_EVENT_TRIGGER:
             n = snprintf(buf, cap, "{\"t\":%.9g,\"op\":\"trigger\",\"axis\":\"%s\",\"value\":%u}",
                          event->time_s, event->right ? "RT" : "LT", (unsigned)event->trigger);
             break;
-        case VPAD_EVENT_STICK:
+        case PADRIG_EVENT_STICK:
             if (!isfinite(event->x) || !isfinite(event->y) ||
                 event->x < -1.0 || event->x > 1.0 || event->y < -1.0 || event->y > 1.0) {
                 return -1;

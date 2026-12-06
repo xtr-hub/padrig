@@ -1,6 +1,6 @@
 /* backend_udp.c — wire JSON datagrams to host:port over UDP. */
 #define _POSIX_C_SOURCE 200809L
-#include "vpad/backend.h"
+#include "padrig/backend.h"
 
 #include <errno.h>
 #include <netdb.h>
@@ -15,15 +15,15 @@ typedef struct {
     int fd;
 } udp_ctx_t;
 
-static int udp_send(void *vctx, double time_s, const vpad_device_t *device, int kind) {
+static int udp_send(void *vctx, double time_s, const padrig_device_t *device, int kind) {
     udp_ctx_t *ctx = (udp_ctx_t *)vctx;
     char buf[512];
     int n;
     (void)time_s;
     if (!ctx || ctx->fd < 0 || !device) return -1;
-    if (kind == 0) n = vpad_device_format_gpd_connect(device, buf, sizeof(buf));
-    else if (kind == 1) n = vpad_device_format_gpd_disconnect(device, buf, sizeof(buf));
-    else n = vpad_device_format_gpd_update(device, buf, sizeof(buf));
+    if (kind == 0) n = padrig_device_format_gpd_connect(device, buf, sizeof(buf));
+    else if (kind == 1) n = padrig_device_format_gpd_disconnect(device, buf, sizeof(buf));
+    else n = padrig_device_format_gpd_update(device, buf, sizeof(buf));
     if (n < 0) {
         fprintf(stderr, "udp: JSON formatting overflow\n");
         return -1;
@@ -36,13 +36,13 @@ static int udp_send(void *vctx, double time_s, const vpad_device_t *device, int 
     return 0;
 }
 
-static int udp_connect(void *vctx, double time_s, const vpad_device_t *device) {
+static int udp_connect(void *vctx, double time_s, const padrig_device_t *device) {
     return udp_send(vctx, time_s, device, 0);
 }
-static int udp_disconnect(void *vctx, double time_s, const vpad_device_t *device) {
+static int udp_disconnect(void *vctx, double time_s, const padrig_device_t *device) {
     return udp_send(vctx, time_s, device, 1);
 }
-static int udp_update(void *vctx, double time_s, const vpad_device_t *device) {
+static int udp_update(void *vctx, double time_s, const padrig_device_t *device) {
     return udp_send(vctx, time_s, device, 2);
 }
 static void udp_close(void *vctx) {
@@ -52,11 +52,11 @@ static void udp_close(void *vctx) {
     free(ctx);
 }
 
-static const vpad_backend_ops_t kUdpOps = {
+static const padrig_backend_ops_t kUdpOps = {
     udp_connect, udp_disconnect, udp_update, udp_close
 };
 
-vpad_backend_t *vpad_backend_udp_open(const char *target, char *err, size_t errcap) {
+padrig_backend_t *padrig_backend_udp_open(const char *target, char *err, size_t errcap) {
     if (!target || !*target) {
         if (err && errcap) snprintf(err, errcap, "udp: missing host:port");
         return NULL;
@@ -133,7 +133,7 @@ vpad_backend_t *vpad_backend_udp_open(const char *target, char *err, size_t errc
         return NULL;
     }
     ctx->fd = fd;
-    vpad_backend_t *b = vpad_backend_new(&kUdpOps, ctx);
+    padrig_backend_t *b = padrig_backend_new(&kUdpOps, ctx);
     if (!b) {
         close(fd);
         free(ctx);

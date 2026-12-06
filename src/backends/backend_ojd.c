@@ -3,13 +3,13 @@
  * Publishes a real macOS virtual gamepad through a running, signed
  * OpenJoystickDriver app: this process only talks to OJD's local endpoint
  * socket (handshake with an HMAC-SHA256 token proof, FeedRequest, Frame and
- * KeepAlive lines). No IOHID entitlement is needed by vpad itself, and no
+ * KeepAlive lines). No IOHID entitlement is needed by padrig itself, and no
  * third-party library is needed here.
  *
  * Configuration (environment, never compiled-in paths):
- *   VPAD_OJD_TOKEN       required control token from `ojd access grant --token ... --scope control`
- *   VPAD_OJD_TOKEN_NAME  token name; defaults to "vpad"
- *   VPAD_OJD_SOCKET      optional endpoint socket path; defaults to
+ *   PADRIG_OJD_TOKEN       required control token from `ojd access grant --token ... --scope control`
+ *   PADRIG_OJD_TOKEN_NAME  token name; defaults to "padrig"
+ *   PADRIG_OJD_SOCKET      optional endpoint socket path; defaults to
  *                        "$TMPDIR/com.openjoystickdriver.endpoint.sock"
  *
  * Spec: "ojd" (GameControllerCompatible) or "ojd:<profile>", where profile is
@@ -23,7 +23,7 @@
 #if defined(__linux__) && !defined(_GNU_SOURCE)
 #define _GNU_SOURCE 1
 #endif
-#include "vpad/backend.h"
+#include "padrig/backend.h"
 #include "backend_ojd.h"
 
 #include <errno.h>
@@ -41,18 +41,18 @@
 #include <time.h>
 #include <unistd.h>
 
-#define VPAD_OJD_API "openjoystickdriver/v1alpha6"
-#define VPAD_OJD_LINE_MAX 4096
-#define VPAD_OJD_HANDSHAKE_TIMEOUT_MS 5000
-#define VPAD_OJD_FEED_TIMEOUT_MS 4000
-#define VPAD_OJD_SEND_TIMEOUT_MS 1000
-#define VPAD_OJD_KEEPALIVE_TICKS 5
-#define VPAD_OJD_TICK_MS 100
+#define PADRIG_OJD_API "openjoystickdriver/v1alpha6"
+#define PADRIG_OJD_LINE_MAX 4096
+#define PADRIG_OJD_HANDSHAKE_TIMEOUT_MS 5000
+#define PADRIG_OJD_FEED_TIMEOUT_MS 4000
+#define PADRIG_OJD_SEND_TIMEOUT_MS 1000
+#define PADRIG_OJD_KEEPALIVE_TICKS 5
+#define PADRIG_OJD_TICK_MS 100
 
 #ifdef MSG_NOSIGNAL
-#define VPAD_OJD_SEND_FLAGS MSG_NOSIGNAL
+#define PADRIG_OJD_SEND_FLAGS MSG_NOSIGNAL
 #else
-#define VPAD_OJD_SEND_FLAGS 0
+#define PADRIG_OJD_SEND_FLAGS 0
 #endif
 
 /* ------------------------------------------------------------------------- */
@@ -170,7 +170,7 @@ static void sha256_final(sha256_state_t *state, uint8_t out[32]) {
     }
 }
 
-void vpad_ojd_sha256(const uint8_t *data, size_t len, uint8_t out[32]) {
+void padrig_ojd_sha256(const uint8_t *data, size_t len, uint8_t out[32]) {
     sha256_state_t state;
     sha256_init(&state);
     if (len > 0) sha256_update(&state, data, len);
@@ -182,7 +182,7 @@ static void wipe_bytes(void *ptr, size_t len) {
     while (len-- > 0) *p++ = 0;
 }
 
-void vpad_ojd_hmac_sha256_hex(const uint8_t *key, size_t key_len, const uint8_t *msg,
+void padrig_ojd_hmac_sha256_hex(const uint8_t *key, size_t key_len, const uint8_t *msg,
                               size_t msg_len, char out_hex[65]) {
     uint8_t block_key[64];
     uint8_t ipad[64];
@@ -194,7 +194,7 @@ void vpad_ojd_hmac_sha256_hex(const uint8_t *key, size_t key_len, const uint8_t 
 
     memset(block_key, 0, sizeof(block_key));
     if (key_len > sizeof(block_key)) {
-        vpad_ojd_sha256(key, key_len, block_key);
+        padrig_ojd_sha256(key, key_len, block_key);
     } else if (key_len > 0) {
         memcpy(block_key, key, key_len);
     }
@@ -226,22 +226,22 @@ void vpad_ojd_hmac_sha256_hex(const uint8_t *key, size_t key_len, const uint8_t 
 /* ------------------------------------------------------------------------- */
 /* Frame serialization.                                                       */
 
-static const char *const kOjdButtonNames[VPAD_BUTTON_COUNT] = {
-    "DpadUp",         /* VPAD_BUTTON_DPAD_UP */
-    "DpadDown",       /* VPAD_BUTTON_DPAD_DOWN */
-    "DpadLeft",       /* VPAD_BUTTON_DPAD_LEFT */
-    "DpadRight",      /* VPAD_BUTTON_DPAD_RIGHT */
-    "Start",          /* VPAD_BUTTON_START */
-    "Back",           /* VPAD_BUTTON_BACK */
-    "LeftStickClick", /* VPAD_BUTTON_L3 */
-    "RightStickClick",/* VPAD_BUTTON_R3 */
-    "LeftShoulder",   /* VPAD_BUTTON_LB */
-    "RightShoulder",  /* VPAD_BUTTON_RB */
-    "Guide",          /* VPAD_BUTTON_GUIDE */
-    "South",          /* VPAD_BUTTON_A */
-    "East",           /* VPAD_BUTTON_B */
-    "West",           /* VPAD_BUTTON_X */
-    "North"           /* VPAD_BUTTON_Y */
+static const char *const kOjdButtonNames[PADRIG_BUTTON_COUNT] = {
+    "DpadUp",         /* PADRIG_BUTTON_DPAD_UP */
+    "DpadDown",       /* PADRIG_BUTTON_DPAD_DOWN */
+    "DpadLeft",       /* PADRIG_BUTTON_DPAD_LEFT */
+    "DpadRight",      /* PADRIG_BUTTON_DPAD_RIGHT */
+    "Start",          /* PADRIG_BUTTON_START */
+    "Back",           /* PADRIG_BUTTON_BACK */
+    "LeftStickClick", /* PADRIG_BUTTON_L3 */
+    "RightStickClick",/* PADRIG_BUTTON_R3 */
+    "LeftShoulder",   /* PADRIG_BUTTON_LB */
+    "RightShoulder",  /* PADRIG_BUTTON_RB */
+    "Guide",          /* PADRIG_BUTTON_GUIDE */
+    "South",          /* PADRIG_BUTTON_A */
+    "East",           /* PADRIG_BUTTON_B */
+    "West",           /* PADRIG_BUTTON_X */
+    "North"           /* PADRIG_BUTTON_Y */
 };
 
 static double clean_unit(double value) {
@@ -266,25 +266,25 @@ static int append_text(char *buf, size_t cap, size_t *used, const char *fmt, ...
     return 0;
 }
 
-int vpad_ojd_format_frame(const vpad_device_t *device, char *buf, size_t cap) {
+int padrig_ojd_format_frame(const padrig_device_t *device, char *buf, size_t cap) {
     if (!device || !buf || cap == 0) return -1;
-    const vpad_state_t *s = &device->state;
+    const padrig_state_t *s = &device->state;
     size_t used = 0;
     if (append_text(buf, cap, &used,
-                    "{\"apiVersion\":\"%s\",\"kind\":\"Frame\",\"buttons\":[", VPAD_OJD_API) != 0)
+                    "{\"apiVersion\":\"%s\",\"kind\":\"Frame\",\"buttons\":[", PADRIG_OJD_API) != 0)
         return -1;
     int first = 1;
-    for (int i = 0; i < VPAD_BUTTON_COUNT; ++i) {
-        vpad_button_t button = (vpad_button_t)i;
-        if (!(s->buttons & vpad_button_bit(button))) continue;
+    for (int i = 0; i < PADRIG_BUTTON_COUNT; ++i) {
+        padrig_button_t button = (padrig_button_t)i;
+        if (!(s->buttons & padrig_button_bit(button))) continue;
         if (append_text(buf, cap, &used, "%s\"%s\"", first ? "" : ",", kOjdButtonNames[i]) != 0)
             return -1;
         first = 0;
     }
-    double lx = clean_unit(vpad_axis_to_unit(s->left_x));
-    double ly = clean_unit(-vpad_axis_to_unit(s->left_y));
-    double rx = clean_unit(vpad_axis_to_unit(s->right_x));
-    double ry = clean_unit(-vpad_axis_to_unit(s->right_y));
+    double lx = clean_unit(padrig_axis_to_unit(s->left_x));
+    double ly = clean_unit(-padrig_axis_to_unit(s->left_y));
+    double rx = clean_unit(padrig_axis_to_unit(s->right_x));
+    double ry = clean_unit(-padrig_axis_to_unit(s->right_y));
     double lt = clean_unit(trigger_unit(s->left_trigger));
     double rt = clean_unit(trigger_unit(s->right_trigger));
     if (append_text(buf, cap, &used,
@@ -399,7 +399,7 @@ static int64_t monotonic_ms(void) {
 static int ojd_send_all(int fd, const char *data, size_t len) {
     size_t off = 0;
     while (off < len) {
-        ssize_t w = send(fd, data + off, len - off, VPAD_OJD_SEND_FLAGS);
+        ssize_t w = send(fd, data + off, len - off, PADRIG_OJD_SEND_FLAGS);
         if (w < 0) {
             if (errno == EINTR) continue;
             return -1;
@@ -482,7 +482,7 @@ static void ojd_close_session(ojd_ctx_t *ctx) {
 static void *ojd_keepalive_main(void *arg) {
     ojd_ctx_t *ctx = (ojd_ctx_t *)arg;
     static const char kKeepAlive[] =
-        "{\"apiVersion\":\"" VPAD_OJD_API "\",\"kind\":\"KeepAlive\"}\n";
+        "{\"apiVersion\":\"" PADRIG_OJD_API "\",\"kind\":\"KeepAlive\"}\n";
     int ticks = 0;
     for (;;) {
         pthread_mutex_lock(&ctx->lock);
@@ -512,9 +512,9 @@ static void *ojd_keepalive_main(void *arg) {
 
         struct timespec nap;
         nap.tv_sec = 0;
-        nap.tv_nsec = (long)VPAD_OJD_TICK_MS * 1000000L;
+        nap.tv_nsec = (long)PADRIG_OJD_TICK_MS * 1000000L;
         nanosleep(&nap, NULL);
-        if (++ticks < VPAD_OJD_KEEPALIVE_TICKS) continue;
+        if (++ticks < PADRIG_OJD_KEEPALIVE_TICKS) continue;
         ticks = 0;
 
         pthread_mutex_lock(&ctx->lock);
@@ -573,10 +573,10 @@ static int ojd_valid_token_name(const char *name) {
 }
 
 static int ojd_resolve_socket(ojd_ctx_t *ctx, char *err, size_t errcap) {
-    const char *explicit_path = getenv("VPAD_OJD_SOCKET");
+    const char *explicit_path = getenv("PADRIG_OJD_SOCKET");
     if (explicit_path && *explicit_path) {
         if (strlen(explicit_path) >= sizeof(ctx->socket_path)) {
-            set_err(err, errcap, "ojd: VPAD_OJD_SOCKET path is too long");
+            set_err(err, errcap, "ojd: PADRIG_OJD_SOCKET path is too long");
             return -1;
         }
         snprintf(ctx->socket_path, sizeof(ctx->socket_path), "%s", explicit_path);
@@ -588,7 +588,7 @@ static int ojd_resolve_socket(ojd_ctx_t *ctx, char *err, size_t errcap) {
     int n = snprintf(ctx->socket_path, sizeof(ctx->socket_path), "%s%scom.openjoystickdriver.endpoint.sock",
                      tmp, tmp[len - 1] == '/' ? "" : "/");
     if (n < 0 || (size_t)n >= sizeof(ctx->socket_path)) {
-        set_err(err, errcap, "ojd: endpoint socket path is too long (set VPAD_OJD_SOCKET)");
+        set_err(err, errcap, "ojd: endpoint socket path is too long (set PADRIG_OJD_SOCKET)");
         return -1;
     }
     return 0;
@@ -598,7 +598,7 @@ static int ojd_resolve_socket(ojd_ctx_t *ctx, char *err, size_t errcap) {
  * On failure returns -1 with a diagnostic in err. */
 static int ojd_open_session(ojd_ctx_t *ctx, char *err, size_t errcap) {
     int fd = -1;
-    char line[VPAD_OJD_LINE_MAX];
+    char line[PADRIG_OJD_LINE_MAX];
     char nonce[512];
     char proof[65];
     char hello[1024];
@@ -638,7 +638,7 @@ static int ojd_open_session(ojd_ctx_t *ctx, char *err, size_t errcap) {
         goto done;
     }
 
-    if (ojd_read_line(fd, line, sizeof(line), VPAD_OJD_HANDSHAKE_TIMEOUT_MS) < 0) {
+    if (ojd_read_line(fd, line, sizeof(line), PADRIG_OJD_HANDSHAKE_TIMEOUT_MS) < 0) {
         set_err(err, errcap, "ojd: failed to read Challenge: %s", strerror(errno));
         goto done;
     }
@@ -658,12 +658,12 @@ static int ojd_open_session(ojd_ctx_t *ctx, char *err, size_t errcap) {
         set_err(err, errcap, "ojd: nonce is too long");
         goto done;
     }
-    vpad_ojd_hmac_sha256_hex(ctx->token_key, sizeof(ctx->token_key),
+    padrig_ojd_hmac_sha256_hex(ctx->token_key, sizeof(ctx->token_key),
                              (const uint8_t *)message, (size_t)mn, proof);
     int hn = snprintf(hello, sizeof(hello),
                       "{\"apiVersion\":\"%s\",\"kind\":\"Hello\",\"scopes\":[\"Control\"],"
                       "\"tokenName\":\"%s\",\"proof\":\"%s\"}\n",
-                      VPAD_OJD_API, ctx->token_name, proof);
+                      PADRIG_OJD_API, ctx->token_name, proof);
     wipe_bytes(proof, sizeof(proof));
     wipe_bytes(message, sizeof(message));
     if (hn < 0 || (size_t)hn >= sizeof(hello)) {
@@ -678,7 +678,7 @@ static int ojd_open_session(ojd_ctx_t *ctx, char *err, size_t errcap) {
     }
     wipe_bytes(hello, sizeof(hello));
 
-    if (ojd_read_line(fd, line, sizeof(line), VPAD_OJD_HANDSHAKE_TIMEOUT_MS) < 0) {
+    if (ojd_read_line(fd, line, sizeof(line), PADRIG_OJD_HANDSHAKE_TIMEOUT_MS) < 0) {
         set_err(err, errcap, "ojd: failed to read Welcome: %s", strerror(errno));
         goto done;
     }
@@ -691,7 +691,7 @@ static int ojd_open_session(ojd_ctx_t *ctx, char *err, size_t errcap) {
     char request[256];
     int rn = snprintf(request, sizeof(request),
                       "{\"apiVersion\":\"%s\",\"kind\":\"FeedRequest\",\"as\":\"%s\"}\n",
-                      VPAD_OJD_API, ctx->profile);
+                      PADRIG_OJD_API, ctx->profile);
     if (rn < 0 || (size_t)rn >= sizeof(request)) {
         set_err(err, errcap, "ojd: FeedRequest is too long");
         goto done;
@@ -700,7 +700,7 @@ static int ojd_open_session(ojd_ctx_t *ctx, char *err, size_t errcap) {
         set_err(err, errcap, "ojd: failed to send FeedRequest: %s", strerror(errno));
         goto done;
     }
-    if (ojd_read_line(fd, line, sizeof(line), VPAD_OJD_FEED_TIMEOUT_MS) < 0) {
+    if (ojd_read_line(fd, line, sizeof(line), PADRIG_OJD_FEED_TIMEOUT_MS) < 0) {
         set_err(err, errcap, "ojd: failed to read FeedSession: %s", strerror(errno));
         goto done;
     }
@@ -729,9 +729,9 @@ done:
     return rc;
 }
 
-static int ojd_send_frame(ojd_ctx_t *ctx, const vpad_device_t *device) {
+static int ojd_send_frame(ojd_ctx_t *ctx, const padrig_device_t *device) {
     char frame[768];
-    int n = vpad_ojd_format_frame(device, frame, sizeof(frame));
+    int n = padrig_ojd_format_frame(device, frame, sizeof(frame));
     if (n < 0) {
         fprintf(stderr, "ojd: frame serialization overflow\n");
         return -1;
@@ -760,7 +760,7 @@ static int ojd_send_frame(ojd_ctx_t *ctx, const vpad_device_t *device) {
     return rc;
 }
 
-static int ojd_connect(void *vctx, double time_s, const vpad_device_t *device) {
+static int ojd_connect(void *vctx, double time_s, const padrig_device_t *device) {
     (void)time_s;
     (void)device;
     ojd_ctx_t *ctx = (ojd_ctx_t *)vctx;
@@ -773,14 +773,14 @@ static int ojd_connect(void *vctx, double time_s, const vpad_device_t *device) {
     return 0;
 }
 
-static int ojd_update(void *vctx, double time_s, const vpad_device_t *device) {
+static int ojd_update(void *vctx, double time_s, const padrig_device_t *device) {
     (void)time_s;
     ojd_ctx_t *ctx = (ojd_ctx_t *)vctx;
     if (!ctx || !device) return -1;
     return ojd_send_frame(ctx, device);
 }
 
-static int ojd_disconnect(void *vctx, double time_s, const vpad_device_t *device) {
+static int ojd_disconnect(void *vctx, double time_s, const padrig_device_t *device) {
     (void)time_s;
     (void)device;
     ojd_ctx_t *ctx = (ojd_ctx_t *)vctx;
@@ -799,11 +799,11 @@ static void ojd_close(void *vctx) {
     free(ctx);
 }
 
-static const vpad_backend_ops_t kOjdOps = {
+static const padrig_backend_ops_t kOjdOps = {
     ojd_connect, ojd_disconnect, ojd_update, ojd_close
 };
 
-vpad_backend_t *vpad_backend_ojd_open(const char *profile_arg, char *err, size_t errcap) {
+padrig_backend_t *padrig_backend_ojd_open(const char *profile_arg, char *err, size_t errcap) {
     ojd_ctx_t *ctx = (ojd_ctx_t *)calloc(1, sizeof(*ctx));
     if (!ctx) {
         set_err(err, errcap, "ojd: out of memory");
@@ -815,25 +815,25 @@ vpad_backend_t *vpad_backend_ojd_open(const char *profile_arg, char *err, size_t
         free(ctx);
         return NULL;
     }
-    const char *token_name = getenv("VPAD_OJD_TOKEN_NAME");
-    if (!token_name || !*token_name) token_name = "vpad";
+    const char *token_name = getenv("PADRIG_OJD_TOKEN_NAME");
+    if (!token_name || !*token_name) token_name = "padrig";
     if (!ojd_valid_token_name(token_name)) {
         set_err(err, errcap,
-                "ojd: VPAD_OJD_TOKEN_NAME must be 1-64 ASCII letters, digits, '.', '_' or '-'");
+                "ojd: PADRIG_OJD_TOKEN_NAME must be 1-64 ASCII letters, digits, '.', '_' or '-'");
         free(ctx);
         return NULL;
     }
     snprintf(ctx->token_name, sizeof(ctx->token_name), "%s", token_name);
 
-    const char *token = getenv("VPAD_OJD_TOKEN");
+    const char *token = getenv("PADRIG_OJD_TOKEN");
     if (!token || !*token) {
         set_err(err, errcap,
-                "ojd: VPAD_OJD_TOKEN is not set (run `ojd access grant --token vpad --scope "
+                "ojd: PADRIG_OJD_TOKEN is not set (run `ojd access grant --token padrig --scope "
                 "control --force` and export the token)");
         free(ctx);
         return NULL;
     }
-    vpad_ojd_sha256((const uint8_t *)token, strlen(token), ctx->token_key);
+    padrig_ojd_sha256((const uint8_t *)token, strlen(token), ctx->token_key);
 
     if (ojd_resolve_socket(ctx, err, errcap) != 0) {
         wipe_bytes(ctx, sizeof(*ctx));
@@ -843,7 +843,7 @@ vpad_backend_t *vpad_backend_ojd_open(const char *profile_arg, char *err, size_t
 
     struct sockaddr_un probe_addr;
     if (strlen(ctx->socket_path) >= sizeof(probe_addr.sun_path)) {
-        set_err(err, errcap, "ojd: endpoint socket path is too long for AF_UNIX (set VPAD_OJD_SOCKET)");
+        set_err(err, errcap, "ojd: endpoint socket path is too long for AF_UNIX (set PADRIG_OJD_SOCKET)");
         wipe_bytes(ctx, sizeof(*ctx));
         free(ctx);
         return NULL;
@@ -856,7 +856,7 @@ vpad_backend_t *vpad_backend_ojd_open(const char *profile_arg, char *err, size_t
         return NULL;
     }
 
-    vpad_backend_t *backend = vpad_backend_new(&kOjdOps, ctx);
+    padrig_backend_t *backend = padrig_backend_new(&kOjdOps, ctx);
     if (!backend) {
         pthread_mutex_destroy(&ctx->lock);
         wipe_bytes(ctx, sizeof(*ctx));

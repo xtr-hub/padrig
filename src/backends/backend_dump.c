@@ -1,6 +1,6 @@
 /* backend_dump.c — human-readable trace backend (stdout or file). */
 #define _POSIX_C_SOURCE 200809L
-#include "vpad/backend.h"
+#include "padrig/backend.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -24,7 +24,7 @@ static unsigned popcount16(uint16_t v) {
     return n;
 }
 
-static int dump_connect(void *vctx, double time_s, const vpad_device_t *device) {
+static int dump_connect(void *vctx, double time_s, const padrig_device_t *device) {
     dump_ctx_t *ctx = (dump_ctx_t *)vctx;
     if (!ctx || !ctx->fp || !device) return -1;
     ctx->updates = 0;
@@ -34,10 +34,10 @@ static int dump_connect(void *vctx, double time_s, const vpad_device_t *device) 
     return fflush(ctx->fp) == 0 ? 0 : -1;
 }
 
-static int dump_update(void *vctx, double time_s, const vpad_device_t *device) {
+static int dump_update(void *vctx, double time_s, const padrig_device_t *device) {
     dump_ctx_t *ctx = (dump_ctx_t *)vctx;
     if (!ctx || !ctx->fp || !device) return -1;
-    const vpad_state_t *s = &device->state;
+    const padrig_state_t *s = &device->state;
     ctx->updates++;
     ctx->edges += popcount16((uint16_t)(ctx->prev_buttons ^ s->buttons));
     ctx->prev_buttons = s->buttons;
@@ -49,7 +49,7 @@ static int dump_update(void *vctx, double time_s, const vpad_device_t *device) {
     return fflush(ctx->fp) == 0 ? 0 : -1;
 }
 
-static int dump_disconnect(void *vctx, double time_s, const vpad_device_t *device) {
+static int dump_disconnect(void *vctx, double time_s, const padrig_device_t *device) {
     dump_ctx_t *ctx = (dump_ctx_t *)vctx;
     if (!ctx || !ctx->fp || !device) return -1;
     fprintf(ctx->fp, "[%7.3fs] disconnect index=%d (%u updates, %u button edges)\n",
@@ -64,11 +64,11 @@ static void dump_close(void *vctx) {
     free(ctx);
 }
 
-static const vpad_backend_ops_t kDumpOps = {
+static const padrig_backend_ops_t kDumpOps = {
     dump_connect, dump_disconnect, dump_update, dump_close
 };
 
-vpad_backend_t *vpad_backend_dump_open(const char *path, char *err, size_t errcap) {
+padrig_backend_t *padrig_backend_dump_open(const char *path, char *err, size_t errcap) {
     dump_ctx_t *ctx = (dump_ctx_t *)calloc(1, sizeof(*ctx));
     if (!ctx) {
         if (err && errcap) snprintf(err, errcap, "dump: out of memory");
@@ -87,7 +87,7 @@ vpad_backend_t *vpad_backend_dump_open(const char *path, char *err, size_t errca
         }
         ctx->owns = 1;
     }
-    vpad_backend_t *b = vpad_backend_new(&kDumpOps, ctx);
+    padrig_backend_t *b = padrig_backend_new(&kDumpOps, ctx);
     if (!b) {
         if (ctx->owns) fclose(ctx->fp);
         free(ctx);

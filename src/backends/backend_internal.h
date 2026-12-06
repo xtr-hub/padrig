@@ -1,11 +1,11 @@
-#ifndef VPAD_BACKEND_INTERNAL_H
-#define VPAD_BACKEND_INTERNAL_H
+#ifndef PADRIG_BACKEND_INTERNAL_H
+#define PADRIG_BACKEND_INTERNAL_H
 
-#include "vpad/backend.h"
+#include "padrig/backend.h"
 
-struct vpad_backend {
-    vpad_backend_ops_t ops;
+struct padrig_backend {
+    padrig_backend_ops_t ops;
     void *ctx;
 };
 
-#endif /* VPAD_BACKEND_INTERNAL_H */
+#endif /* PADRIG_BACKEND_INTERNAL_H */

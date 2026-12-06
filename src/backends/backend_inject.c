@@ -4,7 +4,7 @@
  * process listening on an AF_UNIX SOCK_STREAM socket. One JSON object per line,
  * identical bytes to the jsonl backend. Fails closed with an actionable error. */
 #define _POSIX_C_SOURCE 200809L
-#include "vpad/backend.h"
+#include "padrig/backend.h"
 
 #include <errno.h>
 #include <stddef.h>
@@ -19,15 +19,15 @@ typedef struct {
     int fd;
 } inject_ctx_t;
 
-static int inject_write(void *vctx, double time_s, const vpad_device_t *device, int kind) {
+static int inject_write(void *vctx, double time_s, const padrig_device_t *device, int kind) {
     inject_ctx_t *ctx = (inject_ctx_t *)vctx;
     char buf[512];
     int n;
     (void)time_s;
     if (!ctx || ctx->fd < 0 || !device) return -1;
-    if (kind == 0) n = vpad_device_format_gpd_connect(device, buf, sizeof(buf) - 1);
-    else if (kind == 1) n = vpad_device_format_gpd_disconnect(device, buf, sizeof(buf) - 1);
-    else n = vpad_device_format_gpd_update(device, buf, sizeof(buf) - 1);
+    if (kind == 0) n = padrig_device_format_gpd_connect(device, buf, sizeof(buf) - 1);
+    else if (kind == 1) n = padrig_device_format_gpd_disconnect(device, buf, sizeof(buf) - 1);
+    else n = padrig_device_format_gpd_update(device, buf, sizeof(buf) - 1);
     if (n < 0) {
         fprintf(stderr, "inject: JSON formatting overflow\n");
         return -1;
@@ -50,13 +50,13 @@ static int inject_write(void *vctx, double time_s, const vpad_device_t *device, 
     return 0;
 }
 
-static int inject_connect(void *vctx, double time_s, const vpad_device_t *device) {
+static int inject_connect(void *vctx, double time_s, const padrig_device_t *device) {
     return inject_write(vctx, time_s, device, 0);
 }
-static int inject_disconnect(void *vctx, double time_s, const vpad_device_t *device) {
+static int inject_disconnect(void *vctx, double time_s, const padrig_device_t *device) {
     return inject_write(vctx, time_s, device, 1);
 }
-static int inject_update(void *vctx, double time_s, const vpad_device_t *device) {
+static int inject_update(void *vctx, double time_s, const padrig_device_t *device) {
     return inject_write(vctx, time_s, device, 2);
 }
 static void inject_close(void *vctx) {
@@ -66,11 +66,11 @@ static void inject_close(void *vctx) {
     free(ctx);
 }
 
-static const vpad_backend_ops_t kInjectOps = {
+static const padrig_backend_ops_t kInjectOps = {
     inject_connect, inject_disconnect, inject_update, inject_close
 };
 
-vpad_backend_t *vpad_backend_inject_open(const char *target, char *err, size_t errcap) {
+padrig_backend_t *padrig_backend_inject_open(const char *target, char *err, size_t errcap) {
     if (!target || !*target) {
         if (err && errcap) snprintf(err, errcap, "inject: missing UNIX socket path");
         return NULL;
@@ -105,7 +105,7 @@ vpad_backend_t *vpad_backend_inject_open(const char *target, char *err, size_t e
         return NULL;
     }
     ctx->fd = fd;
-    vpad_backend_t *b = vpad_backend_new(&kInjectOps, ctx);
+    padrig_backend_t *b = padrig_backend_new(&kInjectOps, ctx);
     if (!b) {
         close(fd);
         free(ctx);

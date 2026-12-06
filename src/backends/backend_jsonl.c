@@ -1,6 +1,6 @@
 /* backend_jsonl.c — newline-delimited wire JSON backend (stdout or file). */
 #define _POSIX_C_SOURCE 200809L
-#include "vpad/backend.h"
+#include "padrig/backend.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -27,7 +27,7 @@ static int jsonl_write(void *vctx, const char *line, int n) {
     }
     if (ctx->capture) {
         /* Same bytes the file/stream path writes; only the sink differs. This
-         * keeps `vpad expect` honest without a second formatter to drift. */
+         * keeps `padrig expect` honest without a second formatter to drift. */
         size_t need = ctx->len + (size_t)n + 2;
         if (need > ctx->cap) {
             size_t ncap = ctx->cap ? ctx->cap : 256;
@@ -57,25 +57,25 @@ static int jsonl_write(void *vctx, const char *line, int n) {
     return fflush(ctx->fp) == 0 ? 0 : -1;
 }
 
-static int jsonl_connect(void *vctx, double time_s, const vpad_device_t *device) {
+static int jsonl_connect(void *vctx, double time_s, const padrig_device_t *device) {
     char buf[256];
     (void)time_s;
     if (!device) return -1;
-    return jsonl_write(vctx, buf, vpad_device_format_gpd_connect(device, buf, sizeof(buf)));
+    return jsonl_write(vctx, buf, padrig_device_format_gpd_connect(device, buf, sizeof(buf)));
 }
 
-static int jsonl_update(void *vctx, double time_s, const vpad_device_t *device) {
+static int jsonl_update(void *vctx, double time_s, const padrig_device_t *device) {
     char buf[512];
     (void)time_s;
     if (!device) return -1;
-    return jsonl_write(vctx, buf, vpad_device_format_gpd_update(device, buf, sizeof(buf)));
+    return jsonl_write(vctx, buf, padrig_device_format_gpd_update(device, buf, sizeof(buf)));
 }
 
-static int jsonl_disconnect(void *vctx, double time_s, const vpad_device_t *device) {
+static int jsonl_disconnect(void *vctx, double time_s, const padrig_device_t *device) {
     char buf[256];
     (void)time_s;
     if (!device) return -1;
-    return jsonl_write(vctx, buf, vpad_device_format_gpd_disconnect(device, buf, sizeof(buf)));
+    return jsonl_write(vctx, buf, padrig_device_format_gpd_disconnect(device, buf, sizeof(buf)));
 }
 
 static void jsonl_close(void *vctx) {
@@ -90,11 +90,11 @@ static void jsonl_close(void *vctx) {
     free(ctx);
 }
 
-static const vpad_backend_ops_t kJsonlOps = {
+static const padrig_backend_ops_t kJsonlOps = {
     jsonl_connect, jsonl_disconnect, jsonl_update, jsonl_close
 };
 
-vpad_backend_t *vpad_backend_jsonl_open(const char *path, char *err, size_t errcap) {
+padrig_backend_t *padrig_backend_jsonl_open(const char *path, char *err, size_t errcap) {
     jsonl_ctx_t *ctx = (jsonl_ctx_t *)calloc(1, sizeof(*ctx));
     if (!ctx) {
         if (err && errcap) snprintf(err, errcap, "jsonl: out of memory");
@@ -113,7 +113,7 @@ vpad_backend_t *vpad_backend_jsonl_open(const char *path, char *err, size_t errc
         }
         ctx->owns = 1;
     }
-    vpad_backend_t *b = vpad_backend_new(&kJsonlOps, ctx);
+    padrig_backend_t *b = padrig_backend_new(&kJsonlOps, ctx);
     if (!b) {
         if (ctx->owns) fclose(ctx->fp);
         free(ctx);
@@ -122,7 +122,7 @@ vpad_backend_t *vpad_backend_jsonl_open(const char *path, char *err, size_t errc
     return b;
 }
 
-vpad_backend_t *vpad_backend_jsonl_capture_open(char **out_buf, size_t *out_len,
+padrig_backend_t *padrig_backend_jsonl_capture_open(char **out_buf, size_t *out_len,
                                                 char *err, size_t errcap) {
     if (!out_buf || !out_len) {
         if (err && errcap) snprintf(err, errcap, "jsonl: capture needs output pointers");
@@ -138,7 +138,7 @@ vpad_backend_t *vpad_backend_jsonl_capture_open(char **out_buf, size_t *out_len,
     ctx->capture = 1;
     ctx->out_buf = out_buf;
     ctx->out_len = out_len;
-    vpad_backend_t *b = vpad_backend_new(&kJsonlOps, ctx);
+    padrig_backend_t *b = padrig_backend_new(&kJsonlOps, ctx);
     if (!b) {
         free(ctx);
         if (err && errcap) snprintf(err, errcap, "jsonl: out of memory");

@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://example.invalid/vpad/scenario.schema.json",
-  "title": "vpad JSONL scenario line",
+  "$id": "https://example.invalid/padrig/scenario.schema.json",
+  "title": "padrig JSONL scenario line",
   "description": "One JSON object per line. Blank lines and lines whose first non-space character is '#' are ignored. Timestamps must be non-negative and non-decreasing.",
   "type": "object",
   "required": ["t", "op"],
