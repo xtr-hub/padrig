@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""timeline_replay.py - replay/export a vpad JSONL scenario as a synthetic input timeline.
+"""timeline_replay.py - replay/export a padrig JSONL scenario as a synthetic input timeline.
 
 Zero third-party dependencies (Python 3 standard library only). Works on Linux and
 macOS. Reads the same scenario format described in docs/scenario-format.md, checks
@@ -146,8 +146,8 @@ def flatten(events, offset_ms=0.0, speed=1.0):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Export/flatten or replay a vpad scenario as a timed synthetic input timeline.")
-    ap.add_argument("--scenario", required=True, help="input vpad JSONL scenario")
+    ap = argparse.ArgumentParser(description="Export/flatten or replay a padrig scenario as a timed synthetic input timeline.")
+    ap.add_argument("--scenario", required=True, help="input padrig JSONL scenario")
     ap.add_argument("--out", default="-", help="output file or FIFO ('-' = stdout)")
     ap.add_argument("--realtime", action="store_true", help="sleep according to at_ms before writing each line")
     ap.add_argument("--speed", type=float, default=1.0, help="playback speed for --realtime (default 1.0)")

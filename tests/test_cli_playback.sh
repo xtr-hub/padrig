@@ -3,8 +3,8 @@
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
-vpad=${1:-./build/vpad}
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/vpad_cli_playback.XXXXXX")
+padrig=${1:-./build/padrig}
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/padrig_cli_playback.XXXXXX")
 loop_pid=
 term_pid=
 cleanup() {
@@ -31,7 +31,7 @@ expect_rc() {
 }
 
 # --repeat N replays the whole scenario, including wire-level connect/disconnect.
-"$vpad" play --scenario examples/press_a.jsonl --backend jsonl \
+"$padrig" play --scenario examples/press_a.jsonl --backend jsonl \
     --repeat 3 --quiet >"$tmp/repeat.jsonl"
 [ "$(wc -l <"$tmp/repeat.jsonl" | tr -d ' ')" -eq 24 ] ||
     fail "repeat 3 jsonl line count"
@@ -41,7 +41,7 @@ expect_rc() {
     fail "repeat 3 disconnect count"
 
 # Timestamps continue across passes instead of restarting at zero.
-"$vpad" play --scenario examples/press_a.jsonl --backend dump \
+"$padrig" play --scenario examples/press_a.jsonl --backend dump \
     --repeat 2 --quiet >"$tmp/repeat.dump"
 [ "$(grep -c '] connect index=0$' "$tmp/repeat.dump")" -eq 2 ] ||
     fail "repeat 2 dump connect count"
@@ -53,46 +53,46 @@ grep -q '^\[  1.200s\] disconnect index=0' "$tmp/repeat.dump" ||
     fail "second pass disconnect timestamp"
 
 # Remapping is applied on every repeated pass.
-"$vpad" play --scenario examples/press_a.jsonl --backend jsonl \
+"$padrig" play --scenario examples/press_a.jsonl --backend jsonl \
     --repeat 2 --remap 'A=B,B=A' --quiet >"$tmp/repeat_remap.jsonl"
 [ "$(grep -c '"buttons":8192' "$tmp/repeat_remap.jsonl")" -eq 2 ] ||
     fail "repeat 2 remapped press count"
 
 # Built-in demo supports repeat and reports the pass count.
-"$vpad" demo --backend null --repeat 2 >"$tmp/demo.stdout" 2>"$tmp/demo.stderr"
+"$padrig" demo --backend null --repeat 2 >"$tmp/demo.stdout" 2>"$tmp/demo.stderr"
 grep -q 'played 16 events in 2 passes' "$tmp/demo.stderr" ||
     fail "demo repeat summary"
 
 # Invalid repeat values and conflicting options.
-expect_rc 2 "$vpad" play --scenario examples/press_a.jsonl --repeat 0 --quiet
+expect_rc 2 "$padrig" play --scenario examples/press_a.jsonl --repeat 0 --quiet
 grep -q 'invalid --repeat' "$tmp/stderr" || fail "repeat 0 diagnostic"
-expect_rc 2 "$vpad" play --scenario examples/press_a.jsonl --repeat -1 --quiet
+expect_rc 2 "$padrig" play --scenario examples/press_a.jsonl --repeat -1 --quiet
 grep -q 'invalid --repeat' "$tmp/stderr" || fail "negative repeat diagnostic"
-expect_rc 2 "$vpad" play --scenario examples/press_a.jsonl --repeat abc --quiet
+expect_rc 2 "$padrig" play --scenario examples/press_a.jsonl --repeat abc --quiet
 grep -q 'invalid --repeat' "$tmp/stderr" || fail "non-numeric repeat diagnostic"
-expect_rc 2 "$vpad" play --scenario examples/press_a.jsonl --repeat 2x --quiet
+expect_rc 2 "$padrig" play --scenario examples/press_a.jsonl --repeat 2x --quiet
 grep -q 'invalid --repeat' "$tmp/stderr" || fail "trailing repeat diagnostic"
-expect_rc 2 "$vpad" play --scenario examples/press_a.jsonl --repeat 2 --loop --quiet
+expect_rc 2 "$padrig" play --scenario examples/press_a.jsonl --repeat 2 --loop --quiet
 grep -q 'use either --repeat N or --loop' "$tmp/stderr" ||
     fail "repeat/loop conflict diagnostic"
-expect_rc 2 "$vpad" demo --backend null --repeat 2 --loop --quiet
+expect_rc 2 "$padrig" demo --backend null --repeat 2 --loop --quiet
 grep -q 'use either --repeat N or --loop' "$tmp/stderr" ||
     fail "demo repeat/loop conflict diagnostic"
 
 # Non-finite or non-positive speed values are rejected rather than producing NaN pacing.
-expect_rc 2 "$vpad" play --scenario examples/press_a.jsonl --backend null --speed nan
+expect_rc 2 "$padrig" play --scenario examples/press_a.jsonl --backend null --speed nan
 grep -q 'invalid --speed' "$tmp/stderr" || fail "nan speed diagnostic"
-expect_rc 2 "$vpad" play --scenario examples/press_a.jsonl --backend null --speed inf
+expect_rc 2 "$padrig" play --scenario examples/press_a.jsonl --backend null --speed inf
 grep -q 'invalid --speed' "$tmp/stderr" || fail "infinite speed diagnostic"
-expect_rc 2 "$vpad" demo --backend null --speed 0 --quiet
+expect_rc 2 "$padrig" demo --backend null --speed 0 --quiet
 grep -q 'invalid --speed' "$tmp/stderr" || fail "zero speed diagnostic"
 
 # --loop needs a positive-duration scenario so it cannot spin at t=0.
 printf '{"t":0,"op":"connect","index":0}\n{"t":0,"op":"neutral"}\n' >"$tmp/zero.jsonl"
-expect_rc 2 "$vpad" play --scenario "$tmp/zero.jsonl" --backend null --loop --quiet
+expect_rc 2 "$padrig" play --scenario "$tmp/zero.jsonl" --backend null --loop --quiet
 grep -q 'positive duration' "$tmp/stderr" || fail "zero-duration loop diagnostic"
 : >"$tmp/empty.jsonl"
-expect_rc 2 "$vpad" play --scenario "$tmp/empty.jsonl" --backend null --loop --quiet
+expect_rc 2 "$padrig" play --scenario "$tmp/empty.jsonl" --backend null --loop --quiet
 grep -q 'positive duration' "$tmp/stderr" || fail "empty-scenario loop diagnostic"
 
 # Ctrl-C stops an active loop cleanly with exit status 130 and no extra pass.
@@ -101,7 +101,7 @@ cat >"$tmp/long.jsonl" <<'EOF'
 {"t":10,"op":"neutral"}
 {"t":10,"op":"disconnect","index":0}
 EOF
-"$vpad" play --scenario "$tmp/long.jsonl" --backend jsonl --loop --realtime \
+"$padrig" play --scenario "$tmp/long.jsonl" --backend jsonl --loop --realtime \
     --quiet >"$tmp/loop.jsonl" 2>"$tmp/loop.err" &
 loop_pid=$!
 seen=0
@@ -132,7 +132,7 @@ grep -q 'gpd_disconnect' "$tmp/loop.jsonl" &&
 [ ! -s "$tmp/loop.err" ] || fail "--quiet loop wrote to stderr"
 
 # SIGTERM follows the same clean shutdown path with status 143.
-"$vpad" play --scenario "$tmp/long.jsonl" --backend jsonl --loop --realtime \
+"$padrig" play --scenario "$tmp/long.jsonl" --backend jsonl --loop --realtime \
     --quiet >"$tmp/loop_term.jsonl" 2>"$tmp/loop_term.err" &
 term_pid=$!
 seen=0

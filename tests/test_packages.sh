@@ -4,7 +4,7 @@
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/vpad_packages.XXXXXX")
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/padrig_packages.XXXXXX")
 trap 'rm -rf "$tmp"' 0 1 2 15
 
 fail() {
@@ -12,7 +12,7 @@ fail() {
     exit 1
 }
 
-[ -x "$ROOT/build/vpad" ] || fail "build/vpad missing (run make first)"
+[ -x "$ROOT/build/padrig" ] || fail "build/padrig missing (run make first)"
 
 if command -v python3 >/dev/null 2>&1 && python3 -m pip --version >/dev/null 2>&1; then
     build_flags=""
@@ -22,12 +22,12 @@ if command -v python3 >/dev/null 2>&1 && python3 -m pip --version >/dev/null 2>&
     # shellcheck disable=SC2086
     python3 -m pip install --quiet --disable-pip-version-check --no-deps \
         $build_flags --target "$tmp/py" ./bindings/python
-    PYTHONPATH="$tmp/py" VPAD_BIN="$ROOT/build/vpad" python3 - <<'PY'
-import vpad
+    PYTHONPATH="$tmp/py" PADRIG_BIN="$ROOT/build/padrig" python3 - <<'PY'
+import padrig
 
-assert vpad.version() == "vpad 0.1.0", vpad.version()
-assert vpad.validate("examples/press_a.jsonl").ok
-mapped = vpad.play("examples/press_a.jsonl", backend="jsonl", remap="A=B,B=A")
+assert padrig.version() == "padrig 0.1.0", padrig.version()
+assert padrig.validate("examples/press_a.jsonl").ok
+mapped = padrig.play("examples/press_a.jsonl", backend="jsonl", remap="A=B,B=A")
 assert '"buttons":8192' in mapped.stdout
 PY
     echo "test_packages: python wheel/install ok"
@@ -37,16 +37,16 @@ fi
 
 if command -v npm >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
     (cd bindings/node && npm pack --silent --pack-destination "$tmp" >/dev/null)
-    tgz="$tmp/virtual-gamepad-0.1.0.tgz"
+    tgz="$tmp/padrig-0.1.0.tgz"
     [ -f "$tgz" ] || fail "npm pack did not create $tgz"
     npm install --silent --ignore-scripts --no-audit --no-fund \
         --prefix "$tmp/node_app" "$tgz"
-    NODE_PATH="$tmp/node_app/node_modules" VPAD_BIN="$ROOT/build/vpad" node - <<'JS'
-const vpad = require("virtual-gamepad");
-if (vpad.version() !== "vpad 0.1.0") {
-  throw new Error("unexpected version: " + vpad.version());
+    NODE_PATH="$tmp/node_app/node_modules" PADRIG_BIN="$ROOT/build/padrig" node - <<'JS'
+const padrig = require("padrig");
+if (padrig.version() !== "padrig 0.1.0") {
+  throw new Error("unexpected version: " + padrig.version());
 }
-const r = vpad.play("examples/press_a.jsonl", { backend: "jsonl", remap: "A=B,B=A" });
+const r = padrig.play("examples/press_a.jsonl", { backend: "jsonl", remap: "A=B,B=A" });
 if (!r.stdout.includes('"buttons":8192')) throw new Error("remap output missing");
 JS
     echo "test_packages: node tarball/install ok"

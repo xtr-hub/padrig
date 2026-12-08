@@ -132,12 +132,12 @@ def check(cond, message):
 
 def main():
     if len(sys.argv) < 2:
-        print("usage: test_ojd_backend.py /path/to/vpad", file=sys.stderr)
+        print("usage: test_ojd_backend.py /path/to/padrig", file=sys.stderr)
         return 2
-    vpad = os.path.abspath(sys.argv[1])
+    padrig = os.path.abspath(sys.argv[1])
     repo = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
     example = os.path.join(repo, "examples", "press_a.jsonl")
-    tmpdir = tempfile.mkdtemp(prefix="vpad_ojd_test_")
+    tmpdir = tempfile.mkdtemp(prefix="padrig_ojd_test_")
 
     try:
         # 1. Successful real-time run with a 2.5 s idle gap that needs KeepAlive.
@@ -158,17 +158,17 @@ def main():
                 '{"t":3.8,"op":"disconnect","index":0}',
             ]) + "\n")
         env = os.environ.copy()
-        env["VPAD_OJD_SOCKET"] = sock_path
-        env["VPAD_OJD_TOKEN"] = TOKEN
-        env["VPAD_OJD_TOKEN_NAME"] = "vpad"
+        env["PADRIG_OJD_SOCKET"] = sock_path
+        env["PADRIG_OJD_TOKEN"] = TOKEN
+        env["PADRIG_OJD_TOKEN_NAME"] = "padrig"
         proc = subprocess.run(
-            [vpad, "play", "--scenario", scenario, "--backend",
+            [padrig, "play", "--scenario", scenario, "--backend",
              "ojd:game-controller-compatible", "--realtime", "--quiet"],
             env=env, capture_output=True, text=True, timeout=20)
         endpoint.join(timeout=3.0)
         check(endpoint.error is None, f"fake endpoint error: {endpoint.error}")
         check(not endpoint.is_alive(), "fake endpoint did not finish")
-        check(proc.returncode == 0, f"vpad failed rc={proc.returncode}: {proc.stderr}")
+        check(proc.returncode == 0, f"padrig failed rc={proc.returncode}: {proc.stderr}")
         check(proc.stdout == "", f"unexpected stdout: {proc.stdout!r}")
         check(proc.stderr == "", f"unexpected stderr: {proc.stderr!r}")
         run = endpoint.result
@@ -177,7 +177,7 @@ def main():
         check(hello.get("apiVersion") == API, f"Hello apiVersion: {hello}")
         check(hello.get("kind") == "Hello", f"Hello kind: {hello}")
         check(hello.get("scopes") == ["Control"], f"Hello scopes: {hello}")
-        check(hello.get("tokenName") == "vpad", f"Hello tokenName: {hello}")
+        check(hello.get("tokenName") == "padrig", f"Hello tokenName: {hello}")
         check(run.get("feed_request") == {
             "apiVersion": API, "kind": "FeedRequest", "as": "GameControllerCompatible"
         }, f"FeedRequest: {run.get('feed_request')}")
@@ -195,7 +195,7 @@ def main():
         check(abs(frame_axes(frames[4], "LeftStickX") - 0.5) < 0.001,
               f"frame 4 LeftStickX: {frames[4]}")
         check(abs(frame_axes(frames[4], "LeftStickY") - 0.5) < 0.001,
-              f"frame 4 LeftStickY (vpad -0.5 becomes OJD +0.5): {frames[4]}")
+              f"frame 4 LeftStickY (padrig -0.5 becomes OJD +0.5): {frames[4]}")
         check(frames[5].get("buttons") == [] and
               all(abs(v) < 1e-9 for v in frames[5].get("axes", {}).values()),
               f"frame 5 neutral: {frames[5]}")
@@ -216,11 +216,11 @@ def main():
         bad.start()
         check(bad.ready.wait(2.0), "fake endpoint (reject) did not start")
         env_bad = os.environ.copy()
-        env_bad["VPAD_OJD_SOCKET"] = sock_bad
-        env_bad["VPAD_OJD_TOKEN"] = "wrong-token"
-        env_bad["VPAD_OJD_TOKEN_NAME"] = "vpad"
+        env_bad["PADRIG_OJD_SOCKET"] = sock_bad
+        env_bad["PADRIG_OJD_TOKEN"] = "wrong-token"
+        env_bad["PADRIG_OJD_TOKEN_NAME"] = "padrig"
         proc_bad = subprocess.run(
-            [vpad, "play", "--scenario", example, "--backend", "ojd", "--quiet"],
+            [padrig, "play", "--scenario", example, "--backend", "ojd", "--quiet"],
             env=env_bad, capture_output=True, text=True, timeout=10)
         bad.join(timeout=3.0)
         check(proc_bad.returncode != 0, "rejected token should fail")
