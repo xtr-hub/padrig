@@ -1,13 +1,13 @@
 import type { ChildProcess, StdioOptions } from 'node:child_process';
 
 export interface RunOptions {
-  /** Path to the vpad executable; defaults to VPAD_BIN or vpad on PATH. */
+  /** Path to the padrig executable; defaults to PADRIG_BIN or padrig on PATH. */
   binary?: string;
   cwd?: string;
   env?: Record<string, string | undefined>;
   timeout?: number;
   maxBuffer?: number;
-  /** Throw VpadError on non-zero exit (default true). */
+  /** Throw PadrigError on non-zero exit (default true). */
   check?: boolean;
 }
 
@@ -63,9 +63,9 @@ export interface DemoOptions extends RemapOptions {
   quiet?: boolean;
 }
 
-export declare class VpadNotFoundError extends Error {}
+export declare class PadrigNotFoundError extends Error {}
 
-export declare class VpadError extends Error {
+export declare class PadrigError extends Error {
   readonly argsUsed: string[];
   readonly status: number | null;
   readonly returncode: number | null;
@@ -76,7 +76,7 @@ export declare class VpadError extends Error {
 
 export declare function run(args: string[], options?: RunOptions): CommandResult;
 export declare function runAsync(args: string[], options?: RunOptions): Promise<CommandResult>;
-/** Start `vpad` without waiting; attach an 'error' listener for spawn failures. */
+/** Start `padrig` without waiting; attach an 'error' listener for spawn failures. */
 export declare function spawn(args: string[], options?: SpawnOptions): ChildProcess;
 export declare function version(options?: RunOptions): string;
 export declare function versionAsync(options?: RunOptions): Promise<string>;

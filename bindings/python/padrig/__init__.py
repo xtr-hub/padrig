@@ -1,20 +1,20 @@
-"""Python interface to the ``vpad`` deterministic gamepad test lab.
+"""Python interface to the ``padrig`` deterministic gamepad test lab.
 
-The binding is intentionally dependency-free: it invokes the ``vpad`` CLI,
-locating it through ``VPAD_BIN``, an explicit ``binary=`` argument, or ``PATH``.
+The binding is intentionally dependency-free: it invokes the ``padrig`` CLI,
+locating it through ``PADRIG_BIN``, an explicit ``binary=`` argument, or ``PATH``.
 
 Example (pytest/unittest style)::
 
-    import vpad
+    import padrig
 
-    vpad.validate("examples/press_a.jsonl")
-    result = vpad.play(
+    padrig.validate("examples/press_a.jsonl")
+    result = padrig.play(
         "examples/press_a.jsonl",
         backend="jsonl",
         remap="A=B,B=A",
     )
     assert '"buttons":8192' in result.stdout
-    vpad.expect(
+    padrig.expect(
         "examples/gate_matrix.jsonl",
         "tests/golden/gate_matrix.wire.jsonl",
     )
@@ -30,9 +30,9 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 __all__ = [
     "CommandResult",
-    "Vpad",
-    "VpadError",
-    "VpadNotFoundError",
+    "Padrig",
+    "PadrigError",
+    "PadrigNotFoundError",
     "__version__",
     "default_binary",
     "demo",
@@ -49,13 +49,13 @@ __version__ = "0.1.0"
 PathLike = Union[str, "os.PathLike[str]"]
 
 
-class VpadNotFoundError(FileNotFoundError):
-    """Raised when the ``vpad`` executable cannot be found or executed."""
+class PadrigNotFoundError(FileNotFoundError):
+    """Raised when the ``padrig`` executable cannot be found or executed."""
 
 
 @dataclass(frozen=True)
 class CommandResult:
-    """Result of one ``vpad`` invocation."""
+    """Result of one ``padrig`` invocation."""
 
     args: Tuple[str, ...]
     returncode: int
@@ -67,12 +67,12 @@ class CommandResult:
         return self.returncode == 0
 
 
-class VpadError(RuntimeError):
-    """Raised when ``vpad`` exits non-zero (by default for every command)."""
+class PadrigError(RuntimeError):
+    """Raised when ``padrig`` exits non-zero (by default for every command)."""
 
     def __init__(self, args: Sequence[str], result: CommandResult) -> None:
         detail = result.stderr.strip() or result.stdout.strip() or "no output"
-        command = "vpad " + " ".join(args)
+        command = "padrig " + " ".join(args)
         super().__init__(f"{command} failed with exit {result.returncode}: {detail}")
         self.args_used = tuple(args)
         self.result = result
@@ -90,20 +90,20 @@ def _option_arg(value: Any) -> str:
 
 
 def default_binary() -> str:
-    """Return the configured ``vpad`` binary path.
+    """Return the configured ``padrig`` binary path.
 
-    Resolution order: ``VPAD_BIN``, then ``vpad`` on ``PATH``. Raises
-    :class:`VpadNotFoundError` if neither is available.
+    Resolution order: ``PADRIG_BIN``, then ``padrig`` on ``PATH``. Raises
+    :class:`PadrigNotFoundError` if neither is available.
     """
 
-    env = os.environ.get("VPAD_BIN")
+    env = os.environ.get("PADRIG_BIN")
     if env:
         return env
-    found = shutil.which("vpad")
+    found = shutil.which("padrig")
     if found:
         return found
-    raise VpadNotFoundError(
-        "vpad executable not found; set VPAD_BIN or add vpad to PATH"
+    raise PadrigNotFoundError(
+        "padrig executable not found; set PADRIG_BIN or add padrig to PATH"
     )
 
 
@@ -128,16 +128,16 @@ def _append_remap(
         args.extend(["--remap-file", _path_arg(remap_file)])
 
 
-class Vpad:
-    """Client for one ``vpad`` executable.
+class Padrig:
+    """Client for one ``padrig`` executable.
 
     ``binary`` may be an explicit path; otherwise :func:`default_binary` is
-    consulted for every command. All high-level helpers raise :class:`VpadError`
+    consulted for every command. All high-level helpers raise :class:`PadrigError`
     on non-zero exit unless ``check=False``.
     """
 
     # The default construction is intentionally lazy: importing the bindings
-    # should work even before a vpad binary is on PATH, and VPAD_BIN can be
+    # should work even before a padrig binary is on PATH, and PADRIG_BIN can be
     # changed after import. A command that needs the binary resolves it then.
     def __init__(self, binary: Optional[PathLike] = None) -> None:
         self._binary: Optional[str] = _path_arg(binary) if binary is not None else None
@@ -155,7 +155,7 @@ class Vpad:
         cwd: Optional[PathLike] = None,
         env: Optional[Mapping[str, str]] = None,
     ) -> CommandResult:
-        """Run ``vpad`` with raw arguments and capture UTF-8 output."""
+        """Run ``padrig`` with raw arguments and capture UTF-8 output."""
 
         binary = self.binary
         cmd = _command_line(binary, args)
@@ -174,8 +174,8 @@ class Vpad:
                 env=dict(env) if env is not None else None,
             )
         except OSError as exc:
-            raise VpadNotFoundError(
-                f"cannot execute vpad binary {binary!r}: {exc}"
+            raise PadrigNotFoundError(
+                f"cannot execute padrig binary {binary!r}: {exc}"
             ) from exc
         result = CommandResult(
             args=tuple(str(a) for a in args),
@@ -184,7 +184,7 @@ class Vpad:
             stderr=proc.stderr,
         )
         if check and proc.returncode != 0:
-            raise VpadError(result.args, result)
+            raise PadrigError(result.args, result)
         return result
 
     def popen(
@@ -192,19 +192,19 @@ class Vpad:
         args: Sequence[Any],
         **kwargs: Any,
     ) -> "subprocess.Popen[str]":
-        """Start ``vpad`` without waiting (for ``--loop`` or streaming)."""
+        """Start ``padrig`` without waiting (for ``--loop`` or streaming)."""
 
         binary = self.binary
         cmd = _command_line(binary, args)
         try:
             return subprocess.Popen(cmd, text=True, shell=False, **kwargs)
         except OSError as exc:
-            raise VpadNotFoundError(
-                f"cannot execute vpad binary {binary!r}: {exc}"
+            raise PadrigNotFoundError(
+                f"cannot execute padrig binary {binary!r}: {exc}"
             ) from exc
 
     def version(self, *, timeout: Optional[float] = None) -> str:
-        """Return the version string printed by ``vpad version``."""
+        """Return the version string printed by ``padrig version``."""
 
         return self.run(["version"], timeout=timeout).stdout.strip()
 
@@ -351,7 +351,7 @@ class Vpad:
         )
 
 
-_DEFAULT = Vpad()
+_DEFAULT = Padrig()
 
 
 def run(args: Sequence[Any], **kwargs: Any) -> CommandResult:

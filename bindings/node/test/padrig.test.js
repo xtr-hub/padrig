@@ -7,11 +7,11 @@ const os = require('node:os');
 const path = require('node:path');
 
 const repoRoot = path.resolve(__dirname, '..', '..', '..');
-process.env.VPAD_BIN = process.env.VPAD_BIN || path.join(repoRoot, 'build', 'vpad');
+process.env.PADRIG_BIN = process.env.PADRIG_BIN || path.join(repoRoot, 'build', 'padrig');
 
-const vpad = require('..');
+const padrig = require('..');
 
-const tmpdir = fs.mkdtempSync(path.join(os.tmpdir(), 'vpad_node_'));
+const tmpdir = fs.mkdtempSync(path.join(os.tmpdir(), 'padrig_node_'));
 test.after(() => {
   fs.rmSync(tmpdir, { recursive: true, force: true });
 });
@@ -21,27 +21,27 @@ const gate = path.join(repoRoot, 'examples', 'gate_matrix.jsonl');
 const golden = path.join(repoRoot, 'tests', 'golden', 'gate_matrix.wire.jsonl');
 
 test('version', () => {
-  assert.equal(vpad.version(), 'vpad 0.1.0');
+  assert.equal(padrig.version(), 'padrig 0.1.0');
 });
 
 test('validate quiet, non-quiet and remap file', () => {
-  const quiet = vpad.validate(scenario);
+  const quiet = padrig.validate(scenario);
   assert.equal(quiet.status, 0);
   assert.equal(quiet.stdout, '');
-  const loud = vpad.validate(scenario, { quiet: false });
+  const loud = padrig.validate(scenario, { quiet: false });
   assert.match(loud.stdout, /ok: 8 events/);
-  const mapped = vpad.validate(scenario, {
+  const mapped = padrig.validate(scenario, {
     remapFile: path.join(repoRoot, 'examples', 'switch_layout.remap'),
   });
   assert.equal(mapped.status, 0);
 });
 
-test('validate failure throws VpadError and supports check: false', () => {
+test('validate failure throws PadrigError and supports check: false', () => {
   const missing = path.join(tmpdir, 'missing.jsonl');
   assert.throws(
-    () => vpad.validate(missing),
+    () => padrig.validate(missing),
     (err) => {
-      assert(err instanceof vpad.VpadError);
+      assert(err instanceof padrig.PadrigError);
       assert.equal(err.status, 1);
       assert.equal(err.returncode, 1);
       assert.match(err.stderr, /cannot open/);
@@ -50,12 +50,12 @@ test('validate failure throws VpadError and supports check: false', () => {
       return true;
     },
   );
-  const raw = vpad.validate(missing, { check: false });
+  const raw = padrig.validate(missing, { check: false });
   assert.equal(raw.status, 1);
 });
 
 test('remap returns canonical JSONL', () => {
-  const mapped = vpad.remap(scenario, { remap: 'A=B,B=A,LT=RT,RT=LT' });
+  const mapped = padrig.remap(scenario, { remap: 'A=B,B=A,LT=RT,RT=LT' });
   const lines = mapped.stdout.trimEnd().split('\n');
   assert.equal(lines.length, 8);
   assert.match(mapped.stdout, /"op":"press","button":"B"/);
@@ -64,7 +64,7 @@ test('remap returns canonical JSONL', () => {
 });
 
 test('play supports repeat, remap and remapFile', () => {
-  const repeated = vpad.play(scenario, {
+  const repeated = padrig.play(scenario, {
     backend: 'jsonl',
     remap: 'A=B,B=A',
     repeat: 2,
@@ -73,7 +73,7 @@ test('play supports repeat, remap and remapFile', () => {
   assert.equal(lines.length, 16);
   assert.equal(lines.filter((line) => line.includes('"action":"gpd_connect"')).length, 2);
   assert.equal(lines.filter((line) => line.includes('"buttons":8192')).length, 2);
-  const mappedFile = vpad.play(scenario, {
+  const mappedFile = padrig.play(scenario, {
     backend: 'jsonl',
     remapFile: path.join(repoRoot, 'examples', 'switch_layout.remap'),
   });
@@ -82,17 +82,17 @@ test('play supports repeat, remap and remapFile', () => {
 });
 
 test('demo supports null backend and repeat', () => {
-  const result = vpad.demo({ backend: 'null', repeat: 2 });
+  const result = padrig.demo({ backend: 'null', repeat: 2 });
   assert.equal(result.status, 0);
   assert.equal(result.stdout, '');
   assert.equal(result.stderr, '');
 });
 
-test('invalid mapping raises VpadError with exit 2', () => {
+test('invalid mapping raises PadrigError with exit 2', () => {
   assert.throws(
-    () => vpad.play(scenario, { remap: 'A=B' }),
+    () => padrig.play(scenario, { remap: 'A=B' }),
     (err) => {
-      assert(err instanceof vpad.VpadError);
+      assert(err instanceof padrig.PadrigError);
       assert.equal(err.status, 2);
       assert.match(err.stderr, /not one-to-one/);
       return true;
@@ -101,14 +101,14 @@ test('invalid mapping raises VpadError with exit 2', () => {
 });
 
 test('expect matches golden and reports mismatch', () => {
-  const ok = vpad.expect(gate, golden, { quiet: false });
+  const ok = padrig.expect(gate, golden, { quiet: false });
   assert.equal(ok.status, 0);
   assert.match(ok.stdout, /ok: 38 wire lines match/);
 
   const target = path.join(tmpdir, 'press_a.golden.jsonl');
-  const updated = vpad.expect(scenario, target, { update: true });
+  const updated = padrig.expect(scenario, target, { update: true });
   assert.equal(updated.status, 0);
-  const direct = vpad.play(scenario, { backend: 'jsonl' }).stdout;
+  const direct = padrig.play(scenario, { backend: 'jsonl' }).stdout;
   assert.equal(fs.readFileSync(target, 'utf8'), direct);
 
   const lines = fs.readFileSync(target, 'utf8').split('\n');
@@ -116,9 +116,9 @@ test('expect matches golden and reports mismatch', () => {
   const bad = path.join(tmpdir, 'bad.golden.jsonl');
   fs.writeFileSync(bad, lines.join('\n'));
   assert.throws(
-    () => vpad.expect(scenario, bad),
+    () => padrig.expect(scenario, bad),
     (err) => {
-      assert(err instanceof vpad.VpadError);
+      assert(err instanceof padrig.PadrigError);
       assert.equal(err.status, 1);
       assert.match(err.stderr, /mismatch at line 1/);
       assert.match(err.stderr, /expected/);
@@ -126,53 +126,53 @@ test('expect matches golden and reports mismatch', () => {
       return true;
     },
   );
-  assert.equal(vpad.expect(scenario, bad, { check: false }).status, 1);
-  vpad.expect(scenario, bad, { update: true });
-  assert.equal(vpad.expect(scenario, bad).status, 0);
+  assert.equal(padrig.expect(scenario, bad, { check: false }).status, 1);
+  padrig.expect(scenario, bad, { update: true });
+  assert.equal(padrig.expect(scenario, bad).status, 0);
 });
 
 test('expect with remap snapshots mapped output', () => {
   const target = path.join(tmpdir, 'mapped.wire.jsonl');
-  vpad.expect(scenario, target, { remap: 'A=B,B=A', update: true });
+  padrig.expect(scenario, target, { remap: 'A=B,B=A', update: true });
   assert.match(fs.readFileSync(target, 'utf8'), /"buttons":8192/);
-  vpad.expect(scenario, target, { remap: 'A=B,B=A' });
+  padrig.expect(scenario, target, { remap: 'A=B,B=A' });
 });
 
 test('async API mirrors sync API', async () => {
-  assert.equal(await vpad.versionAsync(), 'vpad 0.1.0');
-  const validate = await vpad.validateAsync(scenario);
+  assert.equal(await padrig.versionAsync(), 'padrig 0.1.0');
+  const validate = await padrig.validateAsync(scenario);
   assert.equal(validate.status, 0);
-  const remapped = await vpad.remapAsync(scenario, { remap: 'A=B,B=A' });
+  const remapped = await padrig.remapAsync(scenario, { remap: 'A=B,B=A' });
   assert.match(remapped.stdout, /"op":"press","button":"B"/);
-  const played = await vpad.playAsync(scenario, { backend: 'jsonl', repeat: 2 });
+  const played = await padrig.playAsync(scenario, { backend: 'jsonl', repeat: 2 });
   assert.equal(played.stdout.trimEnd().split('\n').length, 16);
-  const demo = await vpad.demoAsync({ backend: 'null', quiet: false });
+  const demo = await padrig.demoAsync({ backend: 'null', quiet: false });
   assert.equal(demo.status, 0);
   assert.match(demo.stderr, /played 8 events/);
   const target = path.join(tmpdir, 'async.golden.jsonl');
-  await vpad.expectAsync(scenario, target, { update: true });
-  const ok = await vpad.expectAsync(scenario, target);
+  await padrig.expectAsync(scenario, target, { update: true });
+  const ok = await padrig.expectAsync(scenario, target);
   assert.equal(ok.status, 0);
   await assert.rejects(
-    vpad.expectAsync(scenario, path.join(tmpdir, 'nope.jsonl')),
-    (err) => err instanceof vpad.VpadError && err.status === 1,
+    padrig.expectAsync(scenario, path.join(tmpdir, 'nope.jsonl')),
+    (err) => err instanceof padrig.PadrigError && err.status === 1,
   );
 });
 
-test('missing binary throws VpadNotFoundError in sync and async paths', async () => {
-  const missing = path.join(tmpdir, 'no-such-vpad');
+test('missing binary throws PadrigNotFoundError in sync and async paths', async () => {
+  const missing = path.join(tmpdir, 'no-such-padrig');
   assert.throws(
-    () => vpad.version({ binary: missing }),
-    (err) => err instanceof vpad.VpadNotFoundError,
+    () => padrig.version({ binary: missing }),
+    (err) => err instanceof padrig.PadrigNotFoundError,
   );
   await assert.rejects(
-    vpad.versionAsync({ binary: missing }),
-    (err) => err instanceof vpad.VpadNotFoundError,
+    padrig.versionAsync({ binary: missing }),
+    (err) => err instanceof padrig.PadrigNotFoundError,
   );
 });
 
 test('spawn streams a child process and supports signals', async () => {
-  const child = vpad.spawn(
+  const child = padrig.spawn(
     ['play', '--scenario', scenario, '--backend', 'jsonl', '--repeat', '2', '--quiet'],
     { stdio: ['ignore', 'pipe', 'pipe'] },
   );
@@ -187,22 +187,22 @@ test('spawn streams a child process and supports signals', async () => {
   });
   assert.equal(code, 0);
   assert.equal(stdout.trimEnd().split('\n').length, 16);
-  const bad = vpad.spawn(['version'], { binary: path.join(tmpdir, 'nope') });
+  const bad = padrig.spawn(['version'], { binary: path.join(tmpdir, 'nope') });
   const spawnError = await new Promise((resolve) => bad.on('error', resolve));
   assert.equal(spawnError.code, 'ENOENT');
 });
 
 test('raw run and token values are not echoed in output or errors', () => {
-  const doctor = vpad.run(['doctor']);
+  const doctor = padrig.run(['doctor']);
   assert.equal(doctor.status, 0);
   assert.match(doctor.stdout, /doctor: basic checks passed/);
   const secret = 'secret_test_token_do_not_echo';
-  const result = vpad.play(scenario, {
+  const result = padrig.play(scenario, {
     backend: 'ojd',
     env: {
       ...process.env,
-      VPAD_OJD_TOKEN: secret,
-      VPAD_OJD_SOCKET: path.join(tmpdir, 'missing-ojd.sock'),
+      PADRIG_OJD_TOKEN: secret,
+      PADRIG_OJD_SOCKET: path.join(tmpdir, 'missing-ojd.sock'),
     },
     check: false,
   });

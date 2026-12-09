@@ -1,7 +1,7 @@
 'use strict';
 
 /*
- * Thin Node wrapper around the vpad CLI. Arguments go straight into spawn as
+ * Thin Node wrapper around the padrig CLI. Arguments go straight into spawn as
  * an argv array (never a shell string), so paths and remap specs cannot be
  * reinterpreted by a shell. Keeping this file boring is deliberate: the CLI is
  * the reference implementation, and other test languages can use the same
@@ -10,21 +10,21 @@
 
 const { spawn: spawnProcess, spawnSync } = require('node:child_process');
 
-class VpadNotFoundError extends Error {
+class PadrigNotFoundError extends Error {
   constructor(message) {
     super(message);
-    this.name = 'VpadNotFoundError';
+    this.name = 'PadrigNotFoundError';
   }
 }
 
-class VpadError extends Error {
+class PadrigError extends Error {
   constructor(args, result) {
     const detail =
       (result.stderr && result.stderr.trim()) ||
       (result.stdout && result.stdout.trim()) ||
       'no output';
-    super(`vpad ${args.join(' ')} failed with exit ${result.status}: ${detail}`);
-    this.name = 'VpadError';
+    super(`padrig ${args.join(' ')} failed with exit ${result.status}: ${detail}`);
+    this.name = 'PadrigError';
     this.argsUsed = args.slice();
     this.status = result.status;
     this.returncode = result.status;
@@ -36,8 +36,8 @@ class VpadError extends Error {
 
 function resolveBinary(binary) {
   if (binary) return String(binary);
-  if (process.env.VPAD_BIN) return process.env.VPAD_BIN;
-  return 'vpad';
+  if (process.env.PADRIG_BIN) return process.env.PADRIG_BIN;
+  return 'padrig';
 }
 
 function appendRemap(args, options) {
@@ -122,7 +122,7 @@ function run(args, options = {}) {
   });
   if (res.error) {
     if (res.error.code === 'ENOENT' || res.error.code === 'EACCES') {
-      throw new VpadNotFoundError(`cannot execute vpad binary '${binary}': ${res.error.message}`);
+      throw new PadrigNotFoundError(`cannot execute padrig binary '${binary}': ${res.error.message}`);
     }
     throw res.error;
   }
@@ -134,7 +134,7 @@ function run(args, options = {}) {
     stderr: res.stderr || '',
   };
   if (result.status !== 0) {
-    if (options.check !== false) throw new VpadError(argv, result);
+    if (options.check !== false) throw new PadrigError(argv, result);
   }
   return result;
 }
@@ -153,7 +153,7 @@ function runAsync(args, options = {}) {
       });
     } catch (err) {
       if (err.code === 'ENOENT' || err.code === 'EACCES') {
-        reject(new VpadNotFoundError(`cannot execute vpad binary '${binary}': ${err.message}`));
+        reject(new PadrigNotFoundError(`cannot execute padrig binary '${binary}': ${err.message}`));
       } else {
         reject(err);
       }
@@ -187,7 +187,7 @@ function runAsync(args, options = {}) {
     }
     child.on('error', (err) => {
       if (err && (err.code === 'ENOENT' || err.code === 'EACCES')) {
-        finish(new VpadNotFoundError(`cannot execute vpad binary '${binary}': ${err.message}`));
+        finish(new PadrigNotFoundError(`cannot execute padrig binary '${binary}': ${err.message}`));
       } else {
         finish(err);
       }
@@ -201,14 +201,14 @@ function runAsync(args, options = {}) {
         stderr,
       };
       if (timedOut) {
-        const err = new Error(`vpad timed out after ${options.timeout} ms`);
+        const err = new Error(`padrig timed out after ${options.timeout} ms`);
         err.code = 'ETIMEDOUT';
         err.result = result;
         finish(err);
         return;
       }
       if (code !== 0 && options.check !== false) {
-        finish(new VpadError(argv, result));
+        finish(new PadrigError(argv, result));
         return;
       }
       finish(null, result);
@@ -216,7 +216,7 @@ function runAsync(args, options = {}) {
   });
 }
 
-function spawnVpad(args, options = {}) {
+function spawnPadrig(args, options = {}) {
   const binary = resolveBinary(options.binary);
   const argv = args.map(String);
   // Inherit stdio by default so `spawn(['play', ..., '--loop'])` behaves like
@@ -279,8 +279,8 @@ function demoAsync(options = {}) {
 }
 
 module.exports = {
-  VpadError,
-  VpadNotFoundError,
+  PadrigError,
+  PadrigNotFoundError,
   demo,
   demoAsync,
   expect,
@@ -291,7 +291,7 @@ module.exports = {
   remapAsync,
   run,
   runAsync,
-  spawn: spawnVpad,
+  spawn: spawnPadrig,
   validate,
   validateAsync,
   version,

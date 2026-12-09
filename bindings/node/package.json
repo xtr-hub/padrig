@@ -1,7 +1,7 @@
 {
-  "name": "virtual-gamepad",
+  "name": "padrig",
   "version": "0.1.0",
-  "description": "Node.js API for the vpad deterministic virtual gamepad test lab",
+  "description": "Node.js API for the padrig deterministic virtual gamepad test lab",
   "license": "MIT",
   "main": "index.js",
   "types": "index.d.ts",
@@ -21,6 +21,6 @@
     "controller",
     "testing",
     "automation",
-    "virtual-gamepad"
+    "padrig"
   ]
 }

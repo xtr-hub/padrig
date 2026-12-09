@@ -8,17 +8,17 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import vpad
+import padrig
 
 REPO = Path(__file__).resolve().parents[3]
-BIN = os.environ.get("VPAD_BIN", str(REPO / "build" / "vpad"))
-CLIENT = vpad.Vpad(BIN)
+BIN = os.environ.get("PADRIG_BIN", str(REPO / "build" / "padrig"))
+CLIENT = padrig.Padrig(BIN)
 
 
-class VpadBindingTests(unittest.TestCase):
+class PadrigBindingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.tmp = tempfile.TemporaryDirectory(prefix="vpad_py_")
+        cls.tmp = tempfile.TemporaryDirectory(prefix="padrig_py_")
         cls.tmpdir = Path(cls.tmp.name)
 
     @classmethod
@@ -26,8 +26,8 @@ class VpadBindingTests(unittest.TestCase):
         cls.tmp.cleanup()
 
     def test_version(self):
-        self.assertEqual(CLIENT.version(), "vpad 0.1.0")
-        self.assertRegex(vpad.__version__, r"^0\.1\.0$")
+        self.assertEqual(CLIENT.version(), "padrig 0.1.0")
+        self.assertRegex(padrig.__version__, r"^0\.1\.0$")
 
     def test_validate_quiet_and_nonquiet(self):
         quiet = CLIENT.validate(REPO / "examples" / "press_a.jsonl")
@@ -42,7 +42,7 @@ class VpadBindingTests(unittest.TestCase):
         ).returncode, 0)
 
     def test_validate_failure_raises_with_details(self):
-        with self.assertRaises(vpad.VpadError) as ctx:
+        with self.assertRaises(padrig.PadrigError) as ctx:
             CLIENT.validate(self.tmpdir / "missing.jsonl")
         err = ctx.exception
         self.assertEqual(err.returncode, 1)
@@ -94,7 +94,7 @@ class VpadBindingTests(unittest.TestCase):
         self.assertEqual(result.stderr, "")
 
     def test_invalid_options_raise(self):
-        with self.assertRaises(vpad.VpadError) as ctx:
+        with self.assertRaises(padrig.PadrigError) as ctx:
             CLIENT.play(
                 REPO / "examples" / "press_a.jsonl",
                 remap="A=B",
@@ -127,7 +127,7 @@ class VpadBindingTests(unittest.TestCase):
         lines[0] = lines[0].replace('"index":0', '"index":2')
         bad = self.tmpdir / "bad.golden.jsonl"
         bad.write_text("".join(lines), encoding="utf-8")
-        with self.assertRaises(vpad.VpadError) as ctx:
+        with self.assertRaises(padrig.PadrigError) as ctx:
             CLIENT.expect(REPO / "examples" / "press_a.jsonl", bad)
         self.assertEqual(ctx.exception.returncode, 1)
         self.assertIn("mismatch at line 1", ctx.exception.stderr)
@@ -179,17 +179,17 @@ class VpadBindingTests(unittest.TestCase):
         self.assertEqual(err, "")
 
     def test_binary_not_found(self):
-        missing = vpad.Vpad(self.tmpdir / "no-such-vpad")
-        with self.assertRaises(vpad.VpadNotFoundError):
+        missing = padrig.Padrig(self.tmpdir / "no-such-padrig")
+        with self.assertRaises(padrig.PadrigNotFoundError):
             missing.version()
-        with self.assertRaises(vpad.VpadNotFoundError):
+        with self.assertRaises(padrig.PadrigNotFoundError):
             missing.popen(["version"])
 
     def test_ojd_failure_never_echoes_token(self):
         secret = "secret_test_token_do_not_echo"
         env = dict(os.environ)
-        env["VPAD_OJD_TOKEN"] = secret
-        env["VPAD_OJD_SOCKET"] = str(self.tmpdir / "missing-ojd.sock")
+        env["PADRIG_OJD_TOKEN"] = secret
+        env["PADRIG_OJD_SOCKET"] = str(self.tmpdir / "missing-ojd.sock")
         result = CLIENT.play(
             REPO / "examples" / "press_a.jsonl",
             backend="ojd",
