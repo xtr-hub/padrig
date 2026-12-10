@@ -8,7 +8,7 @@ scratch/
 *.log
 *.dylib
 *.so
-/vpad
+/padrig
 
 # Python cache / build artifacts
 __pycache__/

@@ -3,8 +3,8 @@ exec_prefix=${prefix}
 libdir=${exec_prefix}/lib
 includedir=${prefix}/include
 
-Name: vpad
+Name: padrig
 Description: Deterministic virtual gamepad lab and controller-input library
 Version: @VERSION@
-Libs: -L${libdir} -lvpad @LIBS@
+Libs: -L${libdir} -lpadrig @LIBS@
 Cflags: -I${includedir}
