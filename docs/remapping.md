@@ -1,15 +1,15 @@
-# Control remapping (`--remap`, `--remap-file`, `vpad remap`)
+# Control remapping (`--remap`, `--remap-file`, `padrig remap`)
 
-`vpad` can apply a simultaneous one-to-one control mapping to scenario events
+`padrig` can apply a simultaneous one-to-one control mapping to scenario events
 before they reach any backend, and can write the mapped scenario back out as
 canonical JSONL. Remapping is available on every command that consumes a
 scenario:
 
 ```sh
-vpad validate --scenario PATH [--remap SPEC | --remap-file PATH]
-vpad remap --scenario PATH (--remap SPEC | --remap-file PATH) [--output PATH] [--quiet]
-vpad play --scenario PATH [--backend SPEC] [--remap SPEC | --remap-file PATH] ...
-vpad demo [--backend SPEC] [--remap SPEC | --remap-file PATH] ...
+padrig validate --scenario PATH [--remap SPEC | --remap-file PATH]
+padrig remap --scenario PATH (--remap SPEC | --remap-file PATH) [--output PATH] [--quiet]
+padrig play --scenario PATH [--backend SPEC] [--remap SPEC | --remap-file PATH] ...
+padrig demo [--backend SPEC] [--remap SPEC | --remap-file PATH] ...
 ```
 
 `--remap` and `--remap-file` are mutually exclusive. Remapping rewrites button
@@ -80,26 +80,26 @@ An empty file (or one containing only comments) is rejected, as are the same
 non-permutation mistakes listed above. Use `validate --remap-file PATH` to check
 a mapping without playing a scenario.
 
-## Writing mapped scenarios (`vpad remap`)
+## Writing mapped scenarios (`padrig remap`)
 
-`vpad remap` applies a mapping to a scenario and writes the result as canonical
+`padrig remap` applies a mapping to a scenario and writes the result as canonical
 JSONL instead of playing it. This is useful for producing a fixed variant
 scenario for another tool:
 
 ```sh
 # write canonical remapped JSONL to stdout
-./build/vpad remap --scenario examples/press_a.jsonl \
+./build/padrig remap --scenario examples/press_a.jsonl \
   --remap 'A=B,B=A'
 
 # or to a file, using the bundled layout swap
-./build/vpad remap --scenario examples/demo.jsonl \
+./build/padrig remap --scenario examples/demo.jsonl \
   --remap-file examples/switch_layout.remap \
   --output demo_remapped.jsonl
 ```
 
 - Output is canonical scenario JSONL: one object per event, comments and blank
   lines removed, fixed field order, and normalized numbers. The output passes
-  `vpad validate` and can be replayed with `vpad play`.
+  `padrig validate` and can be replayed with `padrig play`.
 - `--output PATH` writes to a file; the default (or `--output -`) writes to
   stdout. A one-line summary goes to stderr unless `--quiet` is given.
 - The input scenario is fully loaded and every mapped event is formatted before
@@ -114,20 +114,20 @@ scenario for another tool:
 
 ```sh
 # check a mapping and a scenario together
-./build/vpad validate --scenario examples/press_a.jsonl \
+./build/padrig validate --scenario examples/press_a.jsonl \
   --remap-file examples/switch_layout.remap
 
 # inspect the mapped JSON stream (A press becomes B: 0x2000 = 8192)
-./build/vpad play --scenario examples/press_a.jsonl --backend jsonl \
+./build/padrig play --scenario examples/press_a.jsonl --backend jsonl \
   --remap 'A=B,B=A'
 
 # publish a remapped synthetic gamepad through OpenJoystickDriver
-./build/vpad play --scenario examples/demo.jsonl --backend ojd \
+./build/padrig play --scenario examples/demo.jsonl --backend ojd \
   --remap 'A=B,B=A,X=Y,Y=X,LT=RT,RT=LT' --realtime
 ```
 
-`--remap` / `--remap-file` apply to synthetic `vpad` scenario input. To remap a
+`--remap` / `--remap-file` apply to synthetic `padrig` scenario input. To remap a
 physical controller at the macOS input layer (for example switching a
 Nintendo-layout controller to Xbox button positions for a remote-play client),
 configure a remapping profile in OpenJoystickDriver or another HID remapper;
-`vpad` itself does not claim physical controllers.
+`padrig` itself does not claim physical controllers.

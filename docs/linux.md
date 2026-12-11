@@ -1,16 +1,16 @@
-# vpad on Linux
+# padrig on Linux
 
 Linux is a first-class platform for the core, CLI, library, and bindings. CI
 builds and tests on both `ubuntu-latest` and `macos-latest`. The one thing that
 does not exist on Linux is a native "real virtual Xbox controller" backend,
-because `vpad` deliberately does not ship a kernel driver or ask for elevated
+because `padrig` deliberately does not ship a kernel driver or ask for elevated
 permissions.
 
 ## What works
 
 - `validate`, `remap`, `expect`, `play`, `demo`, `backends`, `doctor`, `version`
 - `null`, `dump`, `jsonl`, `udp`, and `inject` backends
-- `libvpad.a` and the public headers
+- `libpadrig.a` and the public headers
 - Python and Node.js bindings (tested in CI)
 - `make test`, `make test-install`, `make test-packages`
 
@@ -24,7 +24,7 @@ make test
 make install PREFIX="$HOME/.local"
 ```
 
-`pkg-config --cflags --libs vpad` reports the right include path and the static
+`pkg-config --cflags --libs padrig` reports the right include path and the static
 archive's platform libs. The library is a static archive today, which is
 intentional: it keeps distribution and cross-compilation simple.
 
@@ -43,23 +43,23 @@ intentional: it keeps distribution and cross-compilation simple.
 
 If you need a Linux game or emulator to see a virtual pad, keep that work in a
 host-side adapter (for example a bridge consuming `jsonl` or `inject` and
-writing to your preferred userspace device layer). `vpad` stays an unprivileged
+writing to your preferred userspace device layer). `padrig` stays an unprivileged
 input generator, which is what makes it usable in CI and remote test runners.
 It never opens `/dev/uinput`, loads modules, or needs `sudo`.
 
 ## Security and permissions on Linux
 
-- Run `vpad` as your normal user. `make install PREFIX="$HOME/.local"` is the
+- Run `padrig` as your normal user. `make install PREFIX="$HOME/.local"` is the
   least surprising option on shared machines; install in `/usr/local` with
   normal package permissions if you are packaging it.
 - The CLI never reads credentials itself. When using an OJD-compatible endpoint
-  (mostly on macOS), put the token in `VPAD_OJD_TOKEN`, never in arguments or
+  (mostly on macOS), put the token in `PADRIG_OJD_TOKEN`, never in arguments or
   scenario files. See [security.md](security.md).
 - `udp` has no authentication and `inject` trusts anyone who can write to the
   target UNIX socket. Point them at a local test listener or a trusted host,
   and keep socket files under a private directory.
 - The Python and Node bindings use argv arrays and never a shell. If they
-  cannot find `vpad` on `PATH`, set `VPAD_BIN` to an absolute path—especially
+  cannot find `padrig` on `PATH`, set `PADRIG_BIN` to an absolute path—especially
   in CI—so a different executable cannot shadow the one you intended to test.
 
 ## CI notes

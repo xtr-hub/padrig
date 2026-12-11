@@ -74,4 +74,4 @@ tests cover one example per operation.
 
 To apply a control mapping while validating, playing, or rewriting a scenario,
 see [docs/remapping.md](remapping.md) (`--remap`, `--remap-file`, and
-`vpad remap`).
+`padrig remap`).

@@ -1,6 +1,6 @@
 # Backends
 
-Backends are selected with `--backend SPEC`. `vpad backends` prints the registry.
+Backends are selected with `--backend SPEC`. `padrig backends` prints the registry.
 
 | Backend | Spec | Output | Notes |
 |---------|------|--------|-------|
@@ -9,7 +9,7 @@ Backends are selected with `--backend SPEC`. `vpad backends` prints the registry
 | `jsonl` | `jsonl` or `jsonl:/path` | wire JSON lines | stdout by default; `-` also means stdout |
 | `udp` | `udp:host:port` (or `udp:[ipv6]:port`) | wire JSON datagrams | resolves host with `getaddrinfo`; `connect()` on a UDP socket |
 | `inject` | `inject:/path` (alias `inject:unix:/path`) | wire JSON lines | connects an `AF_UNIX` `SOCK_STREAM` socket; writes `\n`-terminated objects |
-| `ojd` | `ojd[:profile]` | macOS virtual gamepad | talks to a running OpenJoystickDriver endpoint; real `IOHIDResource`/GameController device; no vpad entitlement needed |
+| `ojd` | `ojd[:profile]` | macOS virtual gamepad | talks to a running OpenJoystickDriver endpoint; real `IOHIDResource`/GameController device; no padrig entitlement needed |
 | `iohid` | `iohid` | HID input reports | experimental direct `IOHIDUserDevice`; requires the restricted `com.apple.developer.hid.virtual.device` entitlement; fails closed otherwise |
 
 ## Failure behaviour
@@ -23,14 +23,14 @@ non-zero exit code; backends never call `exit()`.
 ## `inject` (UNIX socket injection)
 
 `inject` is a small, dependency-free scenario-injection adapter for local test
-harnesses: a listener creates an `AF_UNIX`/`SOCK_STREAM` socket, `vpad` connects
+harnesses: a listener creates an `AF_UNIX`/`SOCK_STREAM` socket, `padrig` connects
 to it, and every connect/update/disconnect event is written as one wire JSON
 line. The peer can be a probe harness running inside an injected process or any
 test double.
 
 ```sh
 # listener side (example): any AF_UNIX SOCK_STREAM listener that reads lines
-./build/vpad play --scenario examples/gate_matrix.jsonl --backend inject:/tmp/vpad.sock
+./build/padrig play --scenario examples/gate_matrix.jsonl --backend inject:/tmp/padrig.sock
 ```
 
 Constraints: the path must fit `sockaddr_un.sun_path` (103 bytes on macOS, 107
@@ -41,7 +41,7 @@ bypasses OS sandboxing or permissions.
 ## `udp`
 
 ```sh
-./build/vpad play --scenario examples/press_a.jsonl --backend udp:127.0.0.1:9876
+./build/padrig play --scenario examples/press_a.jsonl --backend udp:127.0.0.1:9876
 ```
 
 One JSON object per datagram. Hostname resolution happens at open; a bad host,
@@ -50,10 +50,10 @@ missing port or socket error produces an error at open.
 ## `ojd` (virtual gamepad via OpenJoystickDriver)
 
 `ojd` publishes a real virtual Xbox-style gamepad on stock macOS without
-changing SIP, AMFI, or kernel extensions, and without `vpad` holding any Apple
+changing SIP, AMFI, or kernel extensions, and without `padrig` holding any Apple
 entitlement. It relies on [OpenJoystickDriver](https://openjoystickdriver.net)
 (OJD), a signed and notarized third-party app that holds
-`com.apple.developer.hid.virtual.device`. `vpad` only talks to OJD's local
+`com.apple.developer.hid.virtual.device`. `padrig` only talks to OJD's local
 endpoint socket; OJD creates the `IOHIDUserDevice` and macOS publishes it to
 GameController and HID clients.
 
@@ -63,21 +63,21 @@ GameController and HID clients.
    starts it in the background).
 2. Grant OJD **Input Monitoring** and **Accessibility** in System Settings and
    restart OJD if its Access screen asks. These TCC permissions belong to OJD,
-   not to `vpad`.
+   not to `padrig`.
 3. Enable the local endpoint and create a control token (run interactively, or
    add `--force` for non-interactive setup):
 
    ```sh
    ojd access enable
-   ojd access grant --token vpad --scope control
+   ojd access grant --token padrig --scope control
    ```
 
    The grant prints the token once. Keep it out of source control, shell
    history, logs, and reports; export it only in the environment that runs
-   `vpad`:
+   `padrig`:
 
    ```sh
-   export VPAD_OJD_TOKEN='ojd_...'   # value printed by ojd access grant
+   export PADRIG_OJD_TOKEN='ojd_...'   # value printed by ojd access grant
    ```
 
 The endpoint socket defaults to
@@ -87,11 +87,11 @@ variables:
 
 | Variable | Required | Meaning |
 |----------|----------|---------|
-| `VPAD_OJD_TOKEN` | yes | token from `ojd access grant --token ... --scope control` |
-| `VPAD_OJD_TOKEN_NAME` | no | token name; defaults to `vpad` (must match the grant) |
-| `VPAD_OJD_SOCKET` | no | explicit endpoint socket path; overrides `$TMPDIR/...` |
+| `PADRIG_OJD_TOKEN` | yes | token from `ojd access grant --token ... --scope control` |
+| `PADRIG_OJD_TOKEN_NAME` | no | token name; defaults to `padrig` (must match the grant) |
+| `PADRIG_OJD_SOCKET` | no | explicit endpoint socket path; overrides `$TMPDIR/...` |
 
-`vpad` never stores or prints the token. At open it hashes the token with
+`padrig` never stores or prints the token. At open it hashes the token with
 SHA-256 and uses that digest as the HMAC-SHA256 key for the endpoint's nonce
 challenge.
 
@@ -112,17 +112,17 @@ virtual gamepad profile; both the CLI name and the raw profile ID are accepted:
 
 ```sh
 # list backends (shows ojd)
-./build/vpad backends
+./build/padrig backends
 
 # real-time playback: press A, move sticks, pull RT, release, disconnect
-./build/vpad play --scenario examples/demo.jsonl --backend ojd --realtime
+./build/padrig play --scenario examples/demo.jsonl --backend ojd --realtime
 
 # explicit profile
-./build/vpad play --scenario examples/press_a.jsonl --backend ojd:generic --realtime
+./build/padrig play --scenario examples/press_a.jsonl --backend ojd:generic --realtime
 
 # sustained verification: repeat N times, or loop until Ctrl-C
-./build/vpad play --scenario examples/gate_matrix.jsonl --backend ojd --realtime --repeat 3
-./build/vpad play --scenario examples/gate_matrix.jsonl --backend ojd --realtime --loop
+./build/padrig play --scenario examples/gate_matrix.jsonl --backend ojd --realtime --repeat 3
+./build/padrig play --scenario examples/gate_matrix.jsonl --backend ojd --realtime --loop
 ```
 
 Playback semantics:
@@ -131,10 +131,10 @@ Playback semantics:
   once OJD replies `FeedSession` (the gamepad exists at that point). A missing
   token or invalid profile fails at backend open; an unreachable socket or
   rejected token fails at `connect` with a diagnostic on stderr.
-- Each state update sends one `Frame` line. `vpad` A/B/X/Y map to OJD
+- Each state update sends one `Frame` line. `padrig` A/B/X/Y map to OJD
   `South`/`East`/`West`/`North`; D-pad, shoulders, sticks, Back/Start, Guide,
   L3/R3 use their OJD control names. Sticks are scaled to `-1..1` and Y is
-  negated (vpad Y is up; OJD frame Y is down); triggers are scaled `0..1`.
+  negated (padrig Y is up; OJD frame Y is down); triggers are scaled `0..1`.
 - A background keepalive line is sent about every 500 ms, so OJD's 2-second
   idle timeout does not remove the gamepad during long scenario pauses.
   Host `RumbleCommand` lines are drained and ignored.
@@ -157,7 +157,7 @@ the full app catalog; using the endpoint directly avoids that per-run cost
   challenge proof, `FeedRequest` profile, frame mapping, KeepAlive across a
   2.5 s idle gap, rejection diagnostics, and that no token leaks into output.
   It needs neither OJD nor any real virtual HID device.
-- Runtime requirement: OJD is an external, optional app; `vpad` still builds
+- Runtime requirement: OJD is an external, optional app; `padrig` still builds
   and tests with only a C99 compiler and POSIX threads. The endpoint protocol
   may change in future OJD releases.
 - This backend does not replace Apple's entitlement for projects that need to
@@ -167,7 +167,7 @@ the full app catalog; using the endpoint directly avoids that per-run cost
 ## `iohid` (experimental, macOS, entitlement-gated)
 
 ```sh
-./build/vpad play --scenario examples/demo.jsonl --backend iohid
+./build/padrig play --scenario examples/demo.jsonl --backend iohid
 ```
 
 Creates a virtual gamepad directly with `IOHIDUserDeviceCreateWithProperties`
@@ -197,6 +197,6 @@ an "unavailable" stub. For a working virtual gamepad on stock macOS use `ojd`.
 
 Follow [ARCHITECTURE.md](../ARCHITECTURE.md) §4: implement
 `src/backends/backend_<name>.c`, declare only the internal constructor in
-`include/vpad/backend.h`, register it in `src/backends/backend.c`, add it to
-`LIB_SRCS` in the `Makefile`, cover it in `tests/test_vpad.c`, and document it
+`include/padrig/backend.h`, register it in `src/backends/backend.c`, add it to
+`LIB_SRCS` in the `Makefile`, cover it in `tests/test_padrig.c`, and document it
 here plus in `README.md`.

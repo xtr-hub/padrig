@@ -1,6 +1,6 @@
 # Verification playbook
 
-`vpad` is most valuable as a layered, hardware-free verification tool: the same
+`padrig` is most valuable as a layered, hardware-free verification tool: the same
 scenario can be checked at the state-machine level, at the wire-protocol level,
 and then replayed as a real virtual Xbox-style gamepad through macOS
 GameController and a remote-play or application chain. When input is missing,
@@ -16,8 +16,8 @@ Before chasing a virtual device or a remote host, make sure the scenario means
 what you think it means. Validate it and look at its exact state trace locally:
 
 ```sh
-./build/vpad validate --scenario examples/gate_matrix.jsonl
-./build/vpad play --scenario examples/gate_matrix.jsonl --backend dump --quiet
+./build/padrig validate --scenario examples/gate_matrix.jsonl
+./build/padrig play --scenario examples/gate_matrix.jsonl --backend dump --quiet
 ```
 
 `examples/gate_matrix.jsonl` walks every button, both triggers, and both sticks
@@ -35,30 +35,30 @@ UNIX-socket stream lines without creating any device:
 
 ```sh
 # deterministic JSONL trace (38 lines for gate_matrix)
-./build/vpad play --scenario examples/gate_matrix.jsonl --backend jsonl --quiet | wc -l
+./build/padrig play --scenario examples/gate_matrix.jsonl --backend jsonl --quiet | wc -l
 
 # assert that exact trace in CI (exit 0 match, 1 mismatch or I/O error, 2 usage)
-./build/vpad expect --scenario examples/gate_matrix.jsonl \
+./build/padrig expect --scenario examples/gate_matrix.jsonl \
   --expected tests/golden/gate_matrix.wire.jsonl
 
 # refresh the golden after an intentional scenario or protocol change
-./build/vpad expect --scenario examples/gate_matrix.jsonl \
+./build/padrig expect --scenario examples/gate_matrix.jsonl \
   --expected tests/golden/gate_matrix.wire.jsonl --update
 
 # compare a mapping change at the wire level
-./build/vpad play --scenario examples/press_a.jsonl --backend jsonl --quiet \
+./build/padrig play --scenario examples/press_a.jsonl --backend jsonl --quiet \
   --remap-file examples/switch_layout.remap
 
 # send to a listener or inject into a local socket bridge
-./build/vpad play --scenario examples/press_a.jsonl --backend udp:127.0.0.1:9876
-./build/vpad play --scenario examples/press_a.jsonl --backend inject:/tmp/vpad.sock
+./build/padrig play --scenario examples/press_a.jsonl --backend udp:127.0.0.1:9876
+./build/padrig play --scenario examples/press_a.jsonl --backend inject:/tmp/padrig.sock
 ```
 
 Use this layer for protocol regression tests, bridge tests, and expected-trace
 snapshots. `examples/gate_matrix.jsonl` gives full gate coverage in a fixed
 order.
 
-`vpad expect` captures this canonical `jsonl` output in memory and compares it
+`padrig expect` captures this canonical `jsonl` output in memory and compares it
 against the expected file line by line. It works with `--remap` / `--remap-file`
 and supports `--update` to rewrite a golden file after an intentional change.
 On a mismatch it prints only the first differing line, with both expected and
@@ -68,28 +68,28 @@ accepted, so snapshots survive common checkout settings.
 
 ## 3. Real virtual gamepad layer (macOS + OJD)
 
-With OpenJoystickDriver running and `VPAD_OJD_TOKEN` exported (see
-[backends.md](backends.md)), `vpad` publishes a real `Xbox Wireless Controller`
-to macOS through the OJD endpoint, with no `vpad` entitlement and no modified
+With OpenJoystickDriver running and `PADRIG_OJD_TOKEN` exported (see
+[backends.md](backends.md)), `padrig` publishes a real `Xbox Wireless Controller`
+to macOS through the OJD endpoint, with no `padrig` entitlement and no modified
 applications:
 
 ```sh
 # one-shot smoke test (press A, trigger, stick, neutral, disconnect)
-./build/vpad play --scenario examples/demo.jsonl --backend ojd --realtime
+./build/padrig play --scenario examples/demo.jsonl --backend ojd --realtime
 
 # repeat the full gate matrix three times
-./build/vpad play --scenario examples/gate_matrix.jsonl --backend ojd \
+./build/padrig play --scenario examples/gate_matrix.jsonl --backend ojd \
   --realtime --repeat 3
 
 # keep cycling until Ctrl-C, then cleanly remove the virtual gamepad
-./build/vpad play --scenario examples/gate_matrix.jsonl --backend ojd \
+./build/padrig play --scenario examples/gate_matrix.jsonl --backend ojd \
   --realtime --loop
 ```
 
 While the loop runs, the target application's controller list or a GameController
 observer should show one Xbox-style gamepad and receive the gate sweep. Use
 `--speed 0.5` to slow playback down for visual inspection, or `--speed 2` to
-speed it up. `--quiet` suppresses only `vpad`'s stderr summary.
+speed it up. `--quiet` suppresses only `padrig`'s stderr summary.
 
 If the virtual gamepad appears and responds in a local controller monitor, the
 scenario, backend, OJD handshake, and macOS virtual-device path are working; a
@@ -105,7 +105,7 @@ To verify forwarding from this machine through a remote-play client to a host:
    for a bounded automated run):
 
    ```sh
-   ./build/vpad play --scenario examples/gate_matrix.jsonl --backend ojd \
+   ./build/padrig play --scenario examples/gate_matrix.jsonl --backend ojd \
      --realtime --loop
    ```
 
@@ -116,13 +116,13 @@ To verify forwarding from this machine through a remote-play client to a host:
    or directions are missing**, inspect forwarding/mapping between the virtual
    device and the host input API. If every gate arrives, run a short `--repeat`
    replay of the failing scenario to confirm reproducibility.
-5. Press Ctrl-C on the source side when done; `vpad` closes the backend and the
+5. Press Ctrl-C on the source side when done; `padrig` closes the backend and the
    virtual gamepad is removed. Exit status is `130` for SIGINT or `143` for
    SIGTERM.
 
 Physical controller layout issues are best reproduced separately: configure the
 input layer's remap profile (for example in OpenJoystickDriver) and use the same
-synthetic sweep to verify the resulting virtual gamepad. `vpad` scenario
+synthetic sweep to verify the resulting virtual gamepad. `padrig` scenario
 remapping (`--remap`, `--remap-file`) is for test scenarios; it does not claim
 or modify physical controllers.
 
@@ -130,7 +130,7 @@ or modify physical controllers.
 
 - Use `make test` and `scripts/check-examples.sh` for repository-level regression
   checks; `--backend jsonl`/`null` tests need no hardware.
-- Keep tokens only in environment variables (for example `VPAD_OJD_TOKEN`), never
+- Keep tokens only in environment variables (for example `PADRIG_OJD_TOKEN`), never
   in scenarios, scripts, logs, or commits.
 - Prefer `--repeat N` in scripts and `--loop` for interactive observation.
 - `--realtime` controls pacing; `--speed F` scales that clock; repeated passes

@@ -1,9 +1,9 @@
-# vpad — Virtual Gamepad Lab for macOS and Linux
+# padrig — Virtual Gamepad Lab for macOS and Linux
 
-`vpad` is a small, dependency-free C toolkit and command-line tool for
+`padrig` is a small, dependency-free C toolkit and command-line tool for
 **defining, validating, replaying, and exporting synthetic gamepad input** on
 macOS and Linux. Think of it as a scriptable controller: you describe what
-should happen in a JSONL scenario, and `vpad` replays it as a readable trace,
+should happen in a JSONL scenario, and `padrig` replays it as a readable trace,
 XInput-style JSON, UDP or UNIX-socket messages, or a real virtual Xbox-style
 gamepad on macOS.
 
@@ -21,16 +21,16 @@ path in CI or on a developer's desk.
 > Apple's restricted virtual HID entitlement; see
 > [docs/backends.md](docs/backends.md).
 
-## What vpad is — and what it isn't
+## What padrig is — and what it isn't
 
-`vpad` is a **deterministic synthetic controller-input lab** and transport
+`padrig` is a **deterministic synthetic controller-input lab** and transport
 adapter. One portable JSONL scenario can be checked as a dry-run trace, fed to a
 wire protocol or socket, or replayed through a real macOS virtual Xbox-style
 gamepad for `GCController` apps and remote-play testing.
 
 It is deliberately *not* a physical HID driver, a controller remapper, a
 remote-play client, or an app patcher. Physical layout mapping belongs in the
-input layer (for example an OpenJoystickDriver profile); `vpad` gives you a
+input layer (for example an OpenJoystickDriver profile); `padrig` gives you a
 repeatable way to verify what happens before and after that layer. It does not
 claim physical controllers, elevate privileges, or patch third-party
 applications. If that boundary is clear, the tool stays small and predictable;
@@ -47,57 +47,57 @@ make
 make test
 
 # list backends
-./build/vpad backends
+./build/padrig backends
 
 # validate a scenario
-./build/vpad validate --scenario examples/press_a.jsonl
+./build/padrig validate --scenario examples/press_a.jsonl
 
 # inspect a dry-run trace (no timing delay)
-./build/vpad play --scenario examples/press_a.jsonl --backend dump
+./build/padrig play --scenario examples/press_a.jsonl --backend dump
 
 # built-in demo scenario
-./build/vpad demo --backend dump --quiet
+./build/padrig demo --backend dump --quiet
 
 # emit protocol JSON lines
-./build/vpad play --scenario examples/press_a.jsonl --backend jsonl
+./build/padrig play --scenario examples/press_a.jsonl --backend jsonl
 
 # emit JSON lines with a simultaneous A/B + trigger swap
-./build/vpad play --scenario examples/press_a.jsonl --backend jsonl \
+./build/padrig play --scenario examples/press_a.jsonl --backend jsonl \
   --remap 'A=B,B=A,LT=RT,RT=LT'
 
 # assert deterministic wire output against a golden snapshot
-./build/vpad expect --scenario examples/gate_matrix.jsonl \
+./build/padrig expect --scenario examples/gate_matrix.jsonl \
   --expected tests/golden/gate_matrix.wire.jsonl
 
 # refresh a golden snapshot after an intentional change
-./build/vpad expect --scenario examples/press_a.jsonl \
+./build/padrig expect --scenario examples/press_a.jsonl \
   --expected path/to/press_a.wire.jsonl --update
 
 # apply the bundled Switch-style layout swap from a remap file
-./build/vpad play --scenario examples/demo.jsonl --backend dump \
+./build/padrig play --scenario examples/demo.jsonl --backend dump \
   --remap-file examples/switch_layout.remap
 
 # write a canonical remapped scenario for another tool
-./build/vpad remap --scenario examples/demo.jsonl \
+./build/padrig remap --scenario examples/demo.jsonl \
   --remap-file examples/switch_layout.remap --output demo_remapped.jsonl
 
 # play in real time, or repeat a few times (timestamps continue across passes)
-./build/vpad play --scenario examples/demo.jsonl --backend dump --realtime
-./build/vpad play --scenario examples/press_a.jsonl --backend dump --repeat 3
+./build/padrig play --scenario examples/demo.jsonl --backend dump --realtime
+./build/padrig play --scenario examples/press_a.jsonl --backend dump --repeat 3
 
 # send to a local UDP listener or inject into a UNIX stream socket
-./build/vpad play --scenario examples/press_a.jsonl --backend udp:127.0.0.1:9876
-./build/vpad play --scenario examples/gate_matrix.jsonl --backend inject:/tmp/vpad.sock
+./build/padrig play --scenario examples/press_a.jsonl --backend udp:127.0.0.1:9876
+./build/padrig play --scenario examples/gate_matrix.jsonl --backend inject:/tmp/padrig.sock
 
 # publish a real macOS virtual Xbox-style gamepad (requires OpenJoystickDriver)
-export VPAD_OJD_TOKEN='ojd_...'   # from: ojd access grant --token vpad --scope control
-./build/vpad play --scenario examples/demo.jsonl --backend ojd --realtime
+export PADRIG_OJD_TOKEN='ojd_...'   # from: ojd access grant --token padrig --scope control
+./build/padrig play --scenario examples/demo.jsonl --backend ojd --realtime
 
 # keep cycling the full gate matrix through the virtual gamepad until Ctrl-C
-./build/vpad play --scenario examples/gate_matrix.jsonl --backend ojd --realtime --loop
+./build/padrig play --scenario examples/gate_matrix.jsonl --backend ojd --realtime --loop
 ```
 
-`vpad demo --backend dump --quiet` prints:
+`padrig demo --backend dump --quiet` prints:
 
 ```text
 [  0.000s] connect index=0
@@ -110,23 +110,23 @@ export VPAD_OJD_TOKEN='ojd_...'   # from: ojd access grant --token vpad --scope 
 [  0.600s] disconnect index=0 (6 updates, 2 button edges)
 ```
 
-## Automated testing with vpad
+## Automated testing with padrig
 
 The CLI is designed to be easy to drive from a test runner or CI step:
 
-- `vpad validate` checks a scenario before you run it.
-- `vpad expect --scenario ... --expected ...` captures the canonical `jsonl`
+- `padrig validate` checks a scenario before you run it.
+- `padrig expect --scenario ... --expected ...` captures the canonical `jsonl`
   wire output in memory and compares it line by line with a checked-in golden
   file. On a mismatch it prints the first differing line (expected vs actual)
   and exits `1`; usage errors exit `2`. `--update` rewrites the golden file,
   and `--remap` / `--remap-file` work with snapshots too. `--quiet` hides the
   success line but never hides failure details.
-- `vpad play --backend jsonl --quiet` gives you a clean machine-readable stream
+- `padrig play --backend jsonl --quiet` gives you a clean machine-readable stream
   on stdout; `--repeat N` runs the whole scenario N times and `--loop` keeps
   going until `SIGINT`/`SIGTERM` (with a clean backend disconnect). Repeated
   passes continue timestamps from the previous pass so dump output stays
   monotonic; `--loop` requires a positive-duration scenario.
-- `vpad remap` writes the mapped scenario itself, which is handy when another
+- `padrig remap` writes the mapped scenario itself, which is handy when another
   tool needs a fixed variant instead of a runtime mapping.
 
 `examples/gate_matrix.jsonl` is the broad smoke scenario: it presses every
@@ -135,7 +135,7 @@ sweeps both sticks through all four directions. Its golden output lives in
 `tests/golden/gate_matrix.wire.jsonl`. `examples/press_a.jsonl` is the minimal
 example, and `examples/switch_layout.remap` is a sample mapping file.
 
-## Using vpad from code
+## Using padrig from code
 
 You do not have to write shell scripts around the CLI. The repository ships a
 small C library plus dependency-free Python and Node.js bindings for test code.
@@ -144,9 +144,9 @@ See [docs/library.md](docs/library.md) for the full guide.
 ```sh
 # C library and headers
 make install PREFIX="$HOME/.local"
-cc -std=c99 test.c $(pkg-config --cflags vpad) $(pkg-config --libs vpad) -o test
+cc -std=c99 test.c $(pkg-config --cflags padrig) $(pkg-config --libs padrig) -o test
 
-# Python binding (build the CLI first, then point VPAD_BIN at it or put it on PATH)
+# Python binding (build the CLI first, then point PADRIG_BIN at it or put it on PATH)
 pip install ./bindings/python
 
 # Node.js / TypeScript binding
@@ -154,12 +154,12 @@ npm install ./bindings/node
 ```
 
 ```python
-import vpad
+import padrig
 
-vpad.validate("examples/press_a.jsonl")
-vpad.expect("examples/gate_matrix.jsonl", "tests/golden/gate_matrix.wire.jsonl")
+padrig.validate("examples/press_a.jsonl")
+padrig.expect("examples/gate_matrix.jsonl", "tests/golden/gate_matrix.wire.jsonl")
 
-result = vpad.play(
+result = padrig.play(
     "examples/press_a.jsonl",
     backend="jsonl",
     remap="A=B,B=A",
@@ -169,27 +169,27 @@ assert '"buttons":8192' in result.stdout
 ```
 
 ```js
-const vpad = require('virtual-gamepad');
+const padrig = require('padrig');
 
-vpad.expect('examples/gate_matrix.jsonl', 'tests/golden/gate_matrix.wire.jsonl');
-const out = vpad.play('examples/press_a.jsonl', { backend: 'jsonl', remap: 'A=B,B=A' });
+padrig.expect('examples/gate_matrix.jsonl', 'tests/golden/gate_matrix.wire.jsonl');
+const out = padrig.play('examples/press_a.jsonl', { backend: 'jsonl', remap: 'A=B,B=A' });
 console.log(out.stdout);
 ```
 
 Both bindings are thin wrappers: they pass arguments directly to the CLI
 (never through a shell), return captured stdout/stderr/exit status, and raise a
 typed error on failure. That means every language that can start a process can
-use `vpad` with the same behavior; the Python and Node packages simply make the
+use `padrig` with the same behavior; the Python and Node packages simply make the
 common test workflows pleasant. They contain no install scripts and no runtime
-dependencies. The C install tree includes `libvpad.a`, public headers, and a
-`vpad.pc` file for `pkg-config` users and package maintainers.
+dependencies. The C install tree includes `libpadrig.a`, public headers, and a
+`padrig.pc` file for `pkg-config` users and package maintainers.
 
 ## macOS virtual gamepad (`ojd`)
 
-On macOS, `vpad` can publish a real virtual gamepad (`045E:0B13`, shown by the
+On macOS, `padrig` can publish a real virtual gamepad (`045E:0B13`, shown by the
 OS as `Xbox Wireless Controller` and to GameController as `GCXboxGamepad`)
 through [OpenJoystickDriver](https://openjoystickdriver.net) (OJD), a signed app
-that holds Apple's restricted virtual-HID entitlement. `vpad` needs no
+that holds Apple's restricted virtual-HID entitlement. `padrig` needs no
 entitlement and does not modify SIP, AMFI, system extensions, or installed
 apps.
 
@@ -198,13 +198,13 @@ One-time setup (details in [docs/backends.md](docs/backends.md)):
 1. Install and launch OpenJoystickDriver 0.8.0+ and grant it **Input
    Monitoring** and **Accessibility** in System Settings.
 2. Enable the endpoint and create a control token:
-   `ojd access enable` then `ojd access grant --token vpad --scope control`.
-3. Export the token printed by the grant: `export VPAD_OJD_TOKEN='ojd_...'`.
+   `ojd access enable` then `ojd access grant --token padrig --scope control`.
+3. Export the token printed by the grant: `export PADRIG_OJD_TOKEN='ojd_...'`.
    Never commit the token or paste it into logs or reports.
 
 ```sh
-./build/vpad play --scenario examples/demo.jsonl --backend ojd --realtime
-./build/vpad play --scenario examples/demo.jsonl --backend ojd:generic --realtime
+./build/padrig play --scenario examples/demo.jsonl --backend ojd --realtime
+./build/padrig play --scenario examples/demo.jsonl --backend ojd:generic --realtime
 ```
 
 Supported profile suffixes: `game-controller-compatible` (default), `generic`,
@@ -217,7 +217,7 @@ need OJD installed or a token.
 ## Direct HID backend (`iohid`)
 
 ```sh
-./build/vpad play --scenario examples/demo.jsonl --backend iohid
+./build/padrig play --scenario examples/demo.jsonl --backend iohid
 ```
 
 This experimental backend calls `IOHIDUserDeviceCreateWithProperties` directly
@@ -232,7 +232,7 @@ to bypass TCC, AMFI, or SIP. See [docs/backends.md](docs/backends.md).
 
 Both platforms get the same scenario model, CLI commands, C library, and
 bindings. The difference is the real-device backend: on macOS, `ojd` can talk
-to OpenJoystickDriver; on Linux, `vpad` stays a normal unprivileged process and
+to OpenJoystickDriver; on Linux, `padrig` stays a normal unprivileged process and
 does not open `/dev/uinput` or load kernel modules. `jsonl`, `udp`, `inject`,
 `dump`, and `null` work everywhere, which is usually what CI needs. For Linux
 build/install notes, permissions, and how to plug it into a host-side adapter,
@@ -240,14 +240,14 @@ read [docs/linux.md](docs/linux.md).
 
 ## Security notes
 
-- Tokens live only in environment variables such as `VPAD_OJD_TOKEN`. They are
+- Tokens live only in environment variables such as `PADRIG_OJD_TOKEN`. They are
   never accepted as command-line arguments or written into scenarios,
   snapshots, or logs, and the command-line/driver diagnostics do not print them.
-- `vpad` never asks for root, never edits third-party applications, and never
+- `padrig` never asks for root, never edits third-party applications, and never
   bypasses OS entitlement or TCC checks.
 - The Python and Node bindings invoke the CLI with argument arrays, not shell
-  strings. In CI, set `VPAD_BIN` to the absolute path of the executable you
-  built; don't let a different `vpad` on `PATH` shadow it.
+  strings. In CI, set `PADRIG_BIN` to the absolute path of the executable you
+  built; don't let a different `padrig` on `PATH` shadow it.
 - `udp` and `inject` send data to a destination you choose. Keep them pointed
   at local test harnesses or trusted hosts; see [docs/security.md](docs/security.md)
   for the full trust model and packaging notes.
@@ -315,7 +315,7 @@ the XInput layout. The field order is part of the contract. See
 - [docs/security.md](docs/security.md) — tokens, subprocess rules, network
   backends, and trust boundaries.
 - [docs/remapping.md](docs/remapping.md) — `--remap`, `--remap-file`, and
-  `vpad remap`.
+  `padrig remap`.
 - [docs/scenario-format.md](docs/scenario-format.md) and
   [docs/protocol.md](docs/protocol.md) — the two stable formats.
 - [docs/backends.md](docs/backends.md) — every backend and OJD setup.
@@ -325,7 +325,7 @@ the XInput layout. The field order is part of the contract. See
 ## Development
 
 ```sh
-make               # build build/vpad, build/libvpad.a, build/vpad.pc
+make               # build build/padrig, build/libpadrig.a, build/padrig.pc
 make test          # C tests, CLI tests, and binding tests when Python/Node exist
 make test-install  # install into a temp prefix and compile an external C example
 make test-packages # pip/npm package build + install smoke tests
@@ -342,7 +342,7 @@ read [ARCHITECTURE.md](ARCHITECTURE.md) before changing module boundaries or
 adding a backend; [CONTRIBUTING.md](CONTRIBUTING.md) has the short version.
 
 ```text
-include/vpad/      public C headers (umbrella: vpad/vpad.h)
+include/padrig/      public C headers (umbrella: padrig/padrig.h)
 src/core/          state machine, scenario parser/formatter, remapping
 src/backends/      dump/jsonl/udp/inject/ojd/iohid/null + registry
 src/cli/           argument parsing, timing, orchestration
@@ -353,6 +353,14 @@ examples/          scenarios, remap example, and examples/embed_c.c
 tests/             C unit tests, CLI shell tests, fake OJD endpoint, golden/
 docs/              reference and human-facing guides
 ```
+
+## About the name
+
+`padrig` is short for "pad" + "test rig": a small bench where controller input
+can be reproduced, asserted, and replayed. The name was checked against PyPI,
+npm, Homebrew (formula and cask), crates.io, RubyGems, NuGet, and the AUR when
+adopted and was unused in each; re-check before publishing new packages, since
+registries change.
 
 ## License
 

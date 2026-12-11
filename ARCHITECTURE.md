@@ -1,14 +1,14 @@
 # Architecture & repository conventions
 
-This document is the source of truth for how `vpad` is structured and how changes
+This document is the source of truth for how `padrig` is structured and how changes
 must be made. Read it before editing code or adding a backend. The goal is a
 small, reliable, reusable repository that stays useful outside any single
 investigation or remote-play integration.
 
 ## 1. Repository boundary
 
-- This directory (`virtual-gamepad/`) is a **standalone repository**. It must build
-  and test using only files inside this directory.
+- This repository is a **standalone repository**. It must build and test using
+  only files inside this directory.
 - Private artifacts (packet captures, screenshots, app disassembly, logs from
   third-party apps, probe dylibs, private notes) belong outside this repo. Do not
   commit them here.
@@ -20,7 +20,7 @@ investigation or remote-play integration.
 ## 2. Layers and dependency direction
 
 ```text
-include/vpad/        public C API (headers only; no platform code)
+include/padrig/        public C API (headers only; no platform code)
 src/core/            portable state machine + scenario parser/remapper (C99, no OS APIs)
 src/backends/        output adapters; may use POSIX / macOS APIs behind guards
 src/cli/             argument parsing + orchestration; no raw parsing logic
@@ -34,7 +34,7 @@ Dependency rules:
 
 1. `core` must not include backend, CLI, or platform headers. It must compile on
    Linux and macOS with the same behavior.
-2. Backends implement `vpad_backend_ops_t` and receive immutable device snapshots.
+2. Backends implement `padrig_backend_ops_t` and receive immutable device snapshots.
    Backends must not mutate gamepad state or parse scenario files.
 3. The CLI owns timing, file loading, and backend selection. It never contains
    protocol-specific parsing. The static library exposes the same core and
@@ -43,7 +43,7 @@ Dependency rules:
    invoke the CLI).
 4. Public headers must remain C++-compatible (`extern "C"` guards) and must not expose
    platform types (`IOHID*`, `CF*`, file descriptors) unless a dedicated optional
-   backend header explicitly says so. `include/vpad/vpad.h` is the umbrella header.
+   backend header explicitly says so. `include/padrig/padrig.h` is the umbrella header.
 5. The Python and Node bindings stay thin subprocess wrappers: argument arrays,
    no shell, no runtime dependencies, no setup/postinstall scripts. They must not
    reimplement protocol parsing or duplicate backend logic. Adding a CLI option
@@ -52,7 +52,7 @@ Dependency rules:
 
 ## 3. Data model invariants
 
-- `vpad_state_t` is the canonical input state: 16-bit XInput-style button mask,
+- `padrig_state_t` is the canonical input state: 16-bit XInput-style button mask,
   two 8-bit triggers, four signed 16-bit stick axes.
 - Button bit assignments are part of the public contract. Do not renumber them.
   `GUIDE` uses extension bit `0x0400`, which is not part of standard XInput; all other
@@ -83,9 +83,9 @@ for `connect`, `disconnect`, `update`, and `close`:
   macOS virtual gamepad through an OpenJoystickDriver endpoint), `iohid`
   (experimental entitlement-gated native virtual HID on macOS).
 - New backends must:
-  1. live in `src/backends/backend_<name>.c` and be declared in `include/vpad/backend.h`
+  1. live in `src/backends/backend_<name>.c` and be declared in `include/padrig/backend.h`
      only as an internal constructor (keep public surface small);
-  2. be registered in `src/backends/backend.c` and listed by `vpad backends`;
+  2. be registered in `src/backends/backend.c` and listed by `padrig backends`;
   3. have a clear failure path if the OS/entitlement is unavailable (no crash, actionable error);
   4. add unit tests where testable and a short section in `docs/backends.md`.
 
@@ -98,7 +98,7 @@ for `connect`, `disconnect`, `update`, and `close`:
   objects, one per line, `#` comments and blank lines ignored. Do not add a large
   JSON dependency just for scenarios; extend the tiny parser with tests.
 - Keep `config/scenario.schema.json` and `docs/scenario-format.md` in sync with the
-  parser (`tests/test_vpad.c` must cover at least one example per op).
+  parser (`tests/test_padrig.c` must cover at least one example per op).
 
 ## 6. Coding and build conventions
 
@@ -114,7 +114,7 @@ for `connect`, `disconnect`, `update`, and `close`:
   human-readable, lower-case, with line numbers for parser errors.
 - No new third-party build dependencies. Optional system frameworks are linked only
   on the platforms that need them (`IOKit`/`CoreFoundation` on macOS; `-pthread -lm`
-  on Linux/macOS). `make` builds `build/vpad`, `build/libvpad.a`, and `build/vpad.pc`.
+  on Linux/macOS). `make` builds `build/padrig`, `build/libpadrig.a`, and `build/padrig.pc`.
 - `make install` installs the CLI, static library, public headers, and pkg-config
   file under `PREFIX` (respecting `DESTDIR`). Package managers should be able to
   stage that tree without running custom install scripts.
@@ -135,13 +135,13 @@ make test
 - `make test-install` installs into a temporary prefix and compiles a small C
   consumer against the installed headers and archive. `make test-packages` builds
   and installs the Python and Node packages from their sources/tarballs.
-- New behavior needs a test in `tests/test_vpad.c` or a new test file wired into
+- New behavior needs a test in `tests/test_padrig.c` or a new test file wired into
   `Makefile`. Backend or CLI flag changes also need binding coverage when they
   affect the wrapper surface.
 - Bugs fixed must include a regression test where feasible.
 - Update `README.md` / `docs/` for any user-visible CLI, scenario, protocol, backend,
   packaging, or security change. Golden wire snapshots live in `tests/golden/` and
-  are refreshed with `vpad expect ... --update` only after reviewing the diff.
+  are refreshed with `padrig expect ... --update` only after reviewing the diff.
 - Manual smoke commands for new backends must be documented in `docs/backends.md`.
 - Documentation style: write like an engineer explaining the tool to a teammate.
   Start with the problem and a runnable example, explain choices and limits, and
@@ -158,7 +158,7 @@ make test
 
 ## 9. Working with automated agents and repo hygiene
 
-- Automated contributors must read this file before editing anything in `virtual-gamepad/`.
+- Automated contributors must read this file before editing anything in this repository.
 - Keep code changes within this repository; any experiment scratch files go to the
   git-ignored `scratch/` directory and are never committed.
 - Do not ask for passwords, tokens, or credentials. Use environment variables,
@@ -180,9 +180,9 @@ make test
   requirements in the tool or tests. The `ojd`/`iohid` caveats belong in docs, not
   in hidden fallbacks.
 - Bindings invoke the CLI with argument arrays and never `shell=True`/`shell: true`.
-  Do not put environment values (especially `VPAD_OJD_TOKEN`) into arguments or
+  Do not put environment values (especially `PADRIG_OJD_TOKEN`) into arguments or
   result messages. Packages must stay free of lifecycle/install scripts and
-  third-party dependencies; `VPAD_BIN` should be explicitly settable for CI so a
+  third-party dependencies; `PADRIG_BIN` should be explicitly settable for CI so a
   PATH shadow cannot redirect tests.
 - `make install` must never overwrite files outside `$(DESTDIR)$(PREFIX)`, and
   installed data files stay mode 0644 while executables stay 0755.

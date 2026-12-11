@@ -1,10 +1,10 @@
 # Synthetic input timeline replay
 
-`scripts/timeline_replay.py` turns a vpad JSONL scenario into a flat, timestamped
+`scripts/timeline_replay.py` turns a padrig JSONL scenario into a flat, timestamped
 synthetic input timeline. It is a small Python 3 standard-library helper (no third-party
 packages) for bridging scenarios to external input injectors, test harnesses, or FIFOs.
 
-The C toolkit (`build/vpad`) remains the primary player and stays dependency-free; this
+The C toolkit (`build/padrig`) remains the primary player and stays dependency-free; this
 script is optional tooling for hosts that prefer a simple line-oriented JSON event feed.
 
 ## Usage

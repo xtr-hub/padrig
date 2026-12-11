@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for helping improve `vpad`!
+Thanks for helping improve `padrig`!
 
 1. Read [ARCHITECTURE.md](ARCHITECTURE.md) first. It defines module boundaries,
    data invariants, backend rules, and repo hygiene.
@@ -30,10 +30,10 @@ Thanks for helping improve `vpad`!
 Please include:
 
 - macOS/Linux version and compiler (`cc --version`)
-- output of `./build/vpad backends`
-- minimal scenario file and exact `vpad` command
+- output of `./build/padrig backends`
+- minimal scenario file and exact `padrig` command
 - expected vs actual output (use `--backend dump` or `--backend jsonl` to capture,
-  or `vpad expect --update` to refresh a snapshot only after checking the diff)
+  or `padrig expect --update` to refresh a snapshot only after checking the diff)
 
 ## Commit style
 
