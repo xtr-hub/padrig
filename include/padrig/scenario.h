@@ -48,7 +48,8 @@ bool padrig_scenario_push(padrig_scenario_t *scenario, const padrig_event_t *eve
 
 void padrig_scenario_free(padrig_scenario_t *scenario);
 
-/* Apply an event to a device. Sets *emit_update when the event changes input state. */
+/* Apply an event to a device. Sets *emit_update for input events even when
+ * the device is disconnected, so callers can see that the event was handled. */
 void padrig_scenario_apply(const padrig_event_t *event, padrig_device_t *device, bool *emit_update);
 
 /* Format one event as a single canonical scenario JSON object (no newline).

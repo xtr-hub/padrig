@@ -33,8 +33,8 @@
     },
     "axis": {
       "type": "string",
-      "enum": ["LT", "RT", "left", "right"],
-      "description": "Trigger side for op=trigger (LT/left or RT/right)."
+      "enum": ["LT", "lt", "RT", "rt", "left", "right"],
+      "description": "Trigger side for op=trigger. LT, lt, and left select LT; RT, rt, and right select RT."
     },
     "value": {
       "type": "number",

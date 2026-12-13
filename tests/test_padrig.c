@@ -1,4 +1,4 @@
-/* test_padrig.c — dependency-free unit tests for padrig core, scenario parser and backends. */
+/* test_padrig.c: dependency-free unit tests for padrig core, scenario parser and backends. */
 #define _POSIX_C_SOURCE 200809L
 #include "padrig/backend.h"
 #include "padrig/gamepad.h"
@@ -471,6 +471,38 @@ static void test_scenario_errors(void) {
     CHECK(strstr(err, "index") != NULL);
     unlink(path);
 
+    CHECK(make_temp_with("{\"t\":0,\"op\":\"connect\",\"index\":1.5}\n", path, sizeof(path)) == 0);
+    CHECK(!padrig_scenario_load(path, &sc, err, sizeof(err)));
+    CHECK(strstr(err, "integer") != NULL);
+    unlink(path);
+
+    CHECK(make_temp_with("{\"t\":0,\"op\":\"connect\",\"index\":NaN}\n", path, sizeof(path)) == 0);
+    CHECK(!padrig_scenario_load(path, &sc, err, sizeof(err)));
+    CHECK(strstr(err, "finite") != NULL);
+    unlink(path);
+
+    CHECK(make_temp_with("{\"t\":NaN,\"op\":\"connect\"}\n", path, sizeof(path)) == 0);
+    CHECK(!padrig_scenario_load(path, &sc, err, sizeof(err)));
+    CHECK(strstr(err, "finite") != NULL);
+    unlink(path);
+
+    CHECK(make_temp_with("{\"t\":Infinity,\"op\":\"connect\"}\n", path, sizeof(path)) == 0);
+    CHECK(!padrig_scenario_load(path, &sc, err, sizeof(err)));
+    CHECK(strstr(err, "finite") != NULL);
+    unlink(path);
+
+    CHECK(make_temp_with("{\"t\":0,\"op\":\"trigger\",\"axis\":\"LT\",\"value\":NaN}\n",
+                         path, sizeof(path)) == 0);
+    CHECK(!padrig_scenario_load(path, &sc, err, sizeof(err)));
+    CHECK(strstr(err, "finite") != NULL);
+    unlink(path);
+
+    CHECK(make_temp_with("{\"t\":0,\"op\":\"stick\",\"stick\":\"left\",\"x\":Infinity,\"y\":0}\n",
+                         path, sizeof(path)) == 0);
+    CHECK(!padrig_scenario_load(path, &sc, err, sizeof(err)));
+    CHECK(strstr(err, "finite") != NULL);
+    unlink(path);
+
     CHECK(make_temp_with("# comment only\n\n", path, sizeof(path)) == 0);
     CHECK(padrig_scenario_load(path, &sc, err, sizeof(err)));
     CHECK(sc.count == 0);
@@ -555,13 +587,17 @@ static void test_backends(void) {
     padrig_backend_close(b);
 
     CHECK(padrig_backend_open("bogus", err, sizeof(err)) == NULL);
-    CHECK(strstr(err, "unknown backend") != NULL);
+    CHECK(strstr(err, "unknown backend \"bogus\"") != NULL);
+    CHECK(padrig_backend_open(":bogus", err, sizeof(err)) == NULL);
+    CHECK(strstr(err, "missing a name") != NULL);
     CHECK(padrig_backend_open("", err, sizeof(err)) == NULL);
     CHECK(padrig_backend_open("udp", err, sizeof(err)) == NULL);
     CHECK(padrig_backend_open("udp:127.0.0.1", err, sizeof(err)) == NULL);
     CHECK(padrig_backend_open("inject", err, sizeof(err)) == NULL);
     CHECK(padrig_backend_open("inject:/tmp/padrig_no_such_socket.sock", err, sizeof(err)) == NULL);
     CHECK(strstr(err, "cannot connect") != NULL);
+    CHECK(padrig_backend_open("iohid:unexpected", err, sizeof(err)) == NULL);
+    CHECK(strstr(err, "takes no argument") != NULL);
 
     /* jsonl backend writes exact wire lines */
     char outpath[] = "/tmp/padrig_jsonl_out_XXXXXX";

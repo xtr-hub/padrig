@@ -233,18 +233,22 @@ bool padrig_remap_parse(padrig_remap_t *remap, const char *spec, char *err, size
 
 bool padrig_remap_apply_event(const padrig_remap_t *remap, padrig_event_t *event) {
     if (!event) return false;
-    if (!remap) return true;
     switch (event->type) {
         case PADRIG_EVENT_PRESS:
         case PADRIG_EVENT_RELEASE:
         case PADRIG_EVENT_BUTTON:
             if ((int)event->button < 0 || (int)event->button >= (int)PADRIG_BUTTON_COUNT) return false;
-            event->button = remap->buttons[event->button];
+            if (remap) event->button = remap->buttons[event->button];
             return true;
         case PADRIG_EVENT_TRIGGER:
-            event->right = remap->trigger_right[event->right ? 1 : 0];
+            if (remap) event->right = remap->trigger_right[event->right ? 1 : 0];
+            return true;
+        case PADRIG_EVENT_CONNECT:
+        case PADRIG_EVENT_DISCONNECT:
+        case PADRIG_EVENT_STICK:
+        case PADRIG_EVENT_NEUTRAL:
             return true;
         default:
-            return true;
+            return false;
     }
 }

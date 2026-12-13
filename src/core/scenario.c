@@ -36,16 +36,17 @@ static const char *find_key(const char *line, const char *key) {
     return NULL;
 }
 
-static bool get_number(const char *line, const char *key, double *out) {
+/* Returns 1 for a finite number, 0 if the key is absent, -1 if invalid. */
+static int get_number(const char *line, const char *key, double *out) {
     const char *p = find_key(line, key);
-    if (!p) return false;
+    if (!p) return 0;
     errno = 0;
     char *end = NULL;
     double v = strtod(p, &end);
-    if (end == p || errno == ERANGE) return false;
-    if (*end && !isspace((unsigned char)*end) && *end != ',' && *end != '}') return false;
+    if (end == p || errno == ERANGE || !isfinite(v)) return -1;
+    if (*end && !isspace((unsigned char)*end) && *end != ',' && *end != '}') return -1;
     *out = v;
-    return true;
+    return 1;
 }
 
 static bool get_string(const char *line, const char *key, char *out, size_t cap) {
@@ -79,15 +80,17 @@ static bool get_string(const char *line, const char *key, char *out, size_t cap)
 static bool get_bool(const char *line, const char *key, bool *out) {
     const char *p = find_key(line, key);
     if (!p) return false;
+    const char *end = NULL;
     if (strncmp(p, "true", 4) == 0) {
         *out = true;
-        return true;
-    }
-    if (strncmp(p, "false", 5) == 0) {
+        end = p + 4;
+    } else if (strncmp(p, "false", 5) == 0) {
         *out = false;
-        return true;
+        end = p + 5;
+    } else {
+        return false;
     }
-    return false;
+    return *end == '\0' || isspace((unsigned char)*end) || *end == ',' || *end == '}';
 }
 
 bool padrig_scenario_push(padrig_scenario_t *scenario, const padrig_event_t *event) {
@@ -115,8 +118,10 @@ static bool parse_line(const char *line, int lineno, padrig_event_t *ev, char *e
                        size_t errcap) {
     memset(ev, 0, sizeof(*ev));
     char op[32];
-    if (!get_number(line, "t", &ev->time_s)) {
-        set_error(err, errcap, "line %d: missing numeric \"t\"", lineno);
+    int t_rc = get_number(line, "t", &ev->time_s);
+    if (t_rc != 1) {
+        set_error(err, errcap, t_rc < 0 ? "line %d: \"t\" must be a finite number"
+                                        : "line %d: missing numeric \"t\"", lineno);
         return false;
     }
     if (ev->time_s < 0.0) {
@@ -129,9 +134,15 @@ static bool parse_line(const char *line, int lineno, padrig_event_t *ev, char *e
     }
 
     double index_value = 0.0;
-    if (get_number(line, "index", &index_value)) {
-        if (index_value < 0.0 || index_value > 3.0) {
-            set_error(err, errcap, "line %d: \"index\" must be 0..3", lineno);
+    int index_rc = get_number(line, "index", &index_value);
+    if (index_rc < 0) {
+        set_error(err, errcap, "line %d: \"index\" must be a finite number", lineno);
+        return false;
+    }
+    if (index_rc > 0) {
+        if (index_value < 0.0 || index_value > 3.0 ||
+            index_value != (double)(int)index_value) {
+            set_error(err, errcap, "line %d: \"index\" must be an integer in 0..3", lineno);
             return false;
         }
         ev->index = (int)index_value;
@@ -184,8 +195,9 @@ static bool parse_line(const char *line, int lineno, padrig_event_t *ev, char *e
             return false;
         }
         double value = 0.0;
-        if (!get_number(line, "value", &value) || value < 0.0 || value > 255.0) {
-            set_error(err, errcap, "line %d: trigger needs numeric \"value\" in 0..255", lineno);
+        if (get_number(line, "value", &value) != 1 || value < 0.0 || value > 255.0) {
+            set_error(err, errcap,
+                      "line %d: trigger needs finite numeric \"value\" in 0..255", lineno);
             return false;
         }
         ev->type = PADRIG_EVENT_TRIGGER;
@@ -205,8 +217,8 @@ static bool parse_line(const char *line, int lineno, padrig_event_t *ev, char *e
                       stick);
             return false;
         }
-        if (!get_number(line, "x", &ev->x) || !get_number(line, "y", &ev->y)) {
-            set_error(err, errcap, "line %d: stick needs numeric \"x\" and \"y\"", lineno);
+        if (get_number(line, "x", &ev->x) != 1 || get_number(line, "y", &ev->y) != 1) {
+            set_error(err, errcap, "line %d: stick needs finite numeric \"x\" and \"y\"", lineno);
             return false;
         }
         if (ev->x < -1.0 || ev->x > 1.0 || ev->y < -1.0 || ev->y > 1.0) {
@@ -238,6 +250,14 @@ bool padrig_scenario_load(const char *path, padrig_scenario_t *out, char *err, s
     double last_time = -1.0;
     while (fgets(line, sizeof(line), fp)) {
         ++lineno;
+        size_t line_len = strlen(line);
+        if (line_len == sizeof(line) - 1 && line[line_len - 1] != '\n' && !feof(fp)) {
+            set_error(err, errcap, "line %d: line too long (max %zu bytes)",
+                      lineno, sizeof(line) - 2);
+            fclose(fp);
+            padrig_scenario_free(out);
+            return false;
+        }
         char *p = line;
         while (*p && isspace((unsigned char)*p)) ++p;
         if (*p == '\0' || *p == '#') continue;
@@ -262,6 +282,12 @@ bool padrig_scenario_load(const char *path, padrig_scenario_t *out, char *err, s
             padrig_scenario_free(out);
             return false;
         }
+    }
+    if (ferror(fp)) {
+        set_error(err, errcap, "cannot read %s", path);
+        fclose(fp);
+        padrig_scenario_free(out);
+        return false;
     }
     fclose(fp);
     return true;

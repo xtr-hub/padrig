@@ -1,6 +1,7 @@
 #include "padrig/gamepad.h"
 
 #include <ctype.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -132,6 +133,7 @@ void padrig_device_set_trigger(padrig_device_t *device, bool right, uint8_t valu
 }
 
 int16_t padrig_axis_from_unit(double value) {
+    if (!isfinite(value)) return 0;
     if (value < -1.0) value = -1.0;
     if (value > 1.0) value = 1.0;
     double scaled = value < 0.0 ? value * 32768.0 : value * 32767.0;
