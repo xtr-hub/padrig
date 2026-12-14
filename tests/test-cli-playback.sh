@@ -157,4 +157,28 @@ term_rc=$?
 set -e
 [ "$term_rc" -eq 143 ] || fail "expected exit 143 after SIGTERM, got $term_rc"
 
+# --speed enables realtime pacing by itself (1.0 s at 10x takes about 0.1 s).
+if command -v python3 >/dev/null 2>&1; then
+    cat >"$tmp/slow.jsonl" <<'EOF'
+{"t":0.0,"op":"connect","index":0}
+{"t":1.0,"op":"neutral"}
+{"t":1.0,"op":"disconnect","index":0}
+EOF
+    python3 - "$padrig" "$tmp/slow.jsonl" <<'PY'
+import subprocess
+import sys
+import time
+
+start = time.monotonic()
+subprocess.run(
+    [sys.argv[1], "play", "--scenario", sys.argv[2], "--backend", "null",
+     "--speed", "10", "--quiet"],
+    check=True,
+)
+elapsed = time.monotonic() - start
+if not (0.06 <= elapsed < 2.5):
+    raise SystemExit(f"unexpected --speed pacing elapsed={elapsed:.3f}s")
+PY
+fi
+
 echo "test_cli_playback: ok"

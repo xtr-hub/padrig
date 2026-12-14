@@ -1,4 +1,4 @@
-/* main.c — padrig command-line interface (argument parsing, orchestration, timing). */
+/* main.c: padrig command-line interface (argument parsing, orchestration, timing). */
 #define _POSIX_C_SOURCE 200809L
 #include "padrig/padrig.h"
 
@@ -29,7 +29,7 @@ static void on_stop_signal(int sig) {
 
 static void usage(FILE *out) {
     fprintf(out,
-        "padrig %s — Virtual Gamepad Lab for macOS and Linux\n"
+        "padrig %s: Virtual Gamepad Lab for macOS and Linux\n"
         "\n"
         "Usage:\n"
         "  padrig backends\n"
@@ -45,11 +45,12 @@ static void usage(FILE *out) {
         "  padrig version\n"
         "\n"
         "Playback control:\n"
-        "  --realtime paces events by scenario timestamps; --speed F scales that clock.\n"
-        "  --repeat N replays the whole scenario N times; --loop repeats it until\n"
-        "  SIGINT/SIGTERM (Ctrl-C), then closes the backend cleanly. Repeated passes\n"
-        "  continue timestamps from the previous pass; --loop requires a scenario\n"
-        "  with a positive duration.\n"
+        "  --realtime paces events by scenario timestamps; --speed F scales that\n"
+        "  clock and turns on realtime pacing. --repeat N replays the whole\n"
+        "  scenario N times and --loop repeats it until SIGINT/SIGTERM (Ctrl-C),\n"
+        "  then closes the backend cleanly. Later passes continue timestamps from\n"
+        "  the previous pass and start from a neutral device. --loop requires a\n"
+        "  scenario with a positive duration.\n"
         "\n"
         "Automated assertions (expect):\n"
         "  Compares the canonical jsonl backend output for a scenario against an\n"
@@ -76,22 +77,29 @@ static void usage(FILE *out) {
         PADRIG_VERSION);
 }
 
-static void sleep_until(const struct timespec *start, double target_s) {
-    if (target_s <= 0.0) return;
+/* Returns 0 on success, -1 when the requested delay cannot be represented
+ * safely. Oversized delays are rejected instead of overflowing timespec math. */
+static int sleep_until(const struct timespec *start, double target_s) {
+    if (g_stop_signal) return 0;
+    if (target_s <= 0.0) return 0;
+    if (!isfinite(target_s) || target_s > 9.0e9) return -1;
     int64_t start_ns = (int64_t)start->tv_sec * 1000000000LL + (int64_t)start->tv_nsec;
+    double target_ns_d = (double)start_ns + target_s * 1e9;
+    if (!isfinite(target_ns_d) || target_ns_d > (double)INT64_MAX) return -1;
     int64_t target_ns = start_ns + (int64_t)(target_s * 1e9);
     for (;;) {
         if (g_stop_signal) break;
         struct timespec now;
-        clock_gettime(CLOCK_MONOTONIC, &now);
+        if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return -1;
         int64_t now_ns = (int64_t)now.tv_sec * 1000000000LL + (int64_t)now.tv_nsec;
         if (now_ns >= target_ns) break;
         int64_t diff = target_ns - now_ns;
         struct timespec req;
         req.tv_sec = (time_t)(diff / 1000000000LL);
         req.tv_nsec = (long)(diff % 1000000000LL);
-        if (nanosleep(&req, NULL) != 0 && errno != EINTR) break;
+        if (nanosleep(&req, NULL) != 0 && errno != EINTR) return -1;
     }
+    return 0;
 }
 
 static const char *opt_value(int argc, char **argv, int *i, const char *name) {
@@ -275,8 +283,21 @@ static int run_playback(padrig_backend_t *backend, const char *backend_spec,
     double base = 0.0;
     unsigned updates = 0, edges = 0, passes = 0;
     size_t processed = 0;
+    size_t passes_left = opts->repeat;
     int rc = 0;
-    for (unsigned pass = 0; opts->loop || pass < opts->repeat; pass++) {
+    for (;;) {
+        if (passes > 0) {
+            if (dev.connected) {
+                int drc = padrig_backend_disconnect(backend, base, &dev);
+                if (drc != 0) {
+                    fprintf(stderr, "padrig: backend \"%s\" failed between passes\n",
+                            backend_spec);
+                    rc = 1;
+                    break;
+                }
+            }
+            padrig_device_init(&dev, 0);
+        }
         if (g_stop_signal) break;
         for (size_t i = 0; i < sc->count; i++) {
             if (g_stop_signal) break;
@@ -288,9 +309,22 @@ static int run_playback(padrig_backend_t *backend, const char *backend_spec,
                 break;
             }
             mapped.time_s += base;
+            if (!isfinite(mapped.time_s)) {
+                fprintf(stderr, "padrig: timestamp overflow at event #%zu\n", i + 1);
+                rc = 1;
+                break;
+            }
             const padrig_event_t *ev = &mapped;
             if (opts->realtime) {
-                sleep_until(&start, ev->time_s / opts->speed);
+                if (sleep_until(&start, ev->time_s / opts->speed) != 0) {
+                    if (!g_stop_signal) {
+                        fprintf(stderr,
+                                "padrig: realtime delay is out of range at t=%.3fs (event #%zu)\n",
+                                ev->time_s, i + 1);
+                        rc = 1;
+                    }
+                    break;
+                }
                 if (g_stop_signal) break;
             }
             bool emit_update = false;
@@ -329,14 +363,21 @@ static int run_playback(padrig_backend_t *backend, const char *backend_spec,
         }
         if (rc != 0 || g_stop_signal) break;
         passes++;
+        if (!opts->loop) {
+            if (--passes_left == 0) break;
+        }
         base += duration;
+        if (!isfinite(base)) {
+            fprintf(stderr, "padrig: repeated timestamps overflow\n");
+            rc = 1;
+            break;
+        }
     }
 
     padrig_backend_close(backend);
     int stop_sig = (int)g_stop_signal;
     if (saved_int) sigaction(SIGINT, &old_int, NULL);
     if (saved_term) sigaction(SIGTERM, &old_term, NULL);
-    g_stop_signal = 0;
 
     if (!opts->quiet) {
         if (rc == 0 && stop_sig != 0) {
@@ -374,6 +415,7 @@ static int cmd_play(int argc, char **argv) {
     const char *remap_file = NULL;
     play_options_t opts = {0, 1.0, 0, 1, 0};
     int repeat_given = 0;
+    int speed_given = 0;
     for (int i = 0; i < argc; i++) {
         const char *v = opt_value(argc, argv, &i, "--scenario");
         if (v) { path = v; continue; }
@@ -391,6 +433,7 @@ static int cmd_play(int argc, char **argv) {
                 fprintf(stderr, "padrig: invalid --speed \"%s\" (must be > 0 and finite)\n", v);
                 return 2;
             }
+            speed_given = 1;
             continue;
         }
         v = opt_value(argc, argv, &i, "--repeat");
@@ -412,6 +455,7 @@ static int cmd_play(int argc, char **argv) {
         fprintf(stderr, "padrig: use either --repeat N or --loop, not both\n");
         return 2;
     }
+    if (speed_given) opts.realtime = 1;
     if (!path) {
         fprintf(stderr, "padrig: play requires --scenario PATH\n");
         return 2;
@@ -459,6 +503,7 @@ static int cmd_demo(int argc, char **argv) {
     const char *remap_file = NULL;
     play_options_t opts = {0, 1.0, 0, 1, 0};
     int repeat_given = 0;
+    int speed_given = 0;
     for (int i = 0; i < argc; i++) {
         const char *v = opt_value(argc, argv, &i, "--backend");
         if (v) { backend_spec = v; continue; }
@@ -474,6 +519,7 @@ static int cmd_demo(int argc, char **argv) {
                 fprintf(stderr, "padrig: invalid --speed \"%s\" (must be > 0 and finite)\n", v);
                 return 2;
             }
+            speed_given = 1;
             continue;
         }
         v = opt_value(argc, argv, &i, "--repeat");
@@ -495,6 +541,7 @@ static int cmd_demo(int argc, char **argv) {
         fprintf(stderr, "padrig: use either --repeat N or --loop, not both\n");
         return 2;
     }
+    if (speed_given) opts.realtime = 1;
     padrig_remap_t remap;
     int has_remap = 0;
     int rrc = load_remap_config(remap_spec, remap_file, &remap, &has_remap);
@@ -765,8 +812,7 @@ static int cmd_expect(int argc, char **argv) {
         return 1;
     }
 
-    /* Run the real jsonl backend into a buffer instead of re-formatting wire
-     * lines here: snapshots stay tied to the public backend contract. */
+    /* Capture through the real jsonl backend so snapshots match its output. */
     char *actual = NULL;
     size_t actual_len = 0;
     padrig_backend_t *capture = padrig_backend_jsonl_capture_open(
