@@ -1,20 +1,7 @@
-/* backend_ojd.c — OpenJoystickDriver (OJD) endpoint backend.
- *
- * Publishes a real macOS virtual gamepad through a running, signed
- * OpenJoystickDriver app: this process only talks to OJD's local endpoint
- * socket (handshake with an HMAC-SHA256 token proof, FeedRequest, Frame and
- * KeepAlive lines). No IOHID entitlement is needed by padrig itself, and no
- * third-party library is needed here.
- *
- * Configuration (environment, never compiled-in paths):
- *   PADRIG_OJD_TOKEN       required control token from `ojd access grant --token ... --scope control`
- *   PADRIG_OJD_TOKEN_NAME  token name; defaults to "padrig"
- *   PADRIG_OJD_SOCKET      optional endpoint socket path; defaults to
- *                        "$TMPDIR/com.openjoystickdriver.endpoint.sock"
- *
- * Spec: "ojd" (GameControllerCompatible) or "ojd:<profile>", where profile is
- * generic, sdl-compatible, game-controller-compatible, in-control-compatible
- * or dual-sense-compatible.
+/* backend_ojd.c: OpenJoystickDriver endpoint backend.
+ * Talks to OJD's local socket (HMAC handshake, FeedRequest, Frame, KeepAlive).
+ * Environment: PADRIG_OJD_TOKEN, PADRIG_OJD_TOKEN_NAME, PADRIG_OJD_SOCKET.
+ * Spec: "ojd" or "ojd:<profile>".
  */
 #define _POSIX_C_SOURCE 200809L
 #if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
@@ -27,6 +14,7 @@
 #include "backend_ojd.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
 #include <stdarg.h>
@@ -36,6 +24,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/un.h>
 #include <time.h>
@@ -55,8 +44,7 @@
 #define PADRIG_OJD_SEND_FLAGS 0
 #endif
 
-/* ------------------------------------------------------------------------- */
-/* SHA-256 and HMAC-SHA256 (FIPS 180-4 / RFC 2104), dependency-free.          */
+/* SHA-256 and HMAC-SHA256 (FIPS 180-4 / RFC 2104), dependency-free. */
 
 typedef struct {
     uint32_t h[8];
@@ -223,8 +211,7 @@ void padrig_ojd_hmac_sha256_hex(const uint8_t *key, size_t key_len, const uint8_
     wipe_bytes(&state, sizeof(state));
 }
 
-/* ------------------------------------------------------------------------- */
-/* Frame serialization.                                                       */
+/* Frame serialization. */
 
 static const char *const kOjdButtonNames[PADRIG_BUTTON_COUNT] = {
     "DpadUp",         /* PADRIG_BUTTON_DPAD_UP */
@@ -296,13 +283,14 @@ int padrig_ojd_format_frame(const padrig_device_t *device, char *buf, size_t cap
     return (int)used;
 }
 
-/* ------------------------------------------------------------------------- */
-/* Minimal JSON field extraction for endpoint control lines.                  */
+/* Minimal JSON field extraction for endpoint control lines. */
 
 static int json_get_string(const char *json, const char *key, char *out, size_t cap) {
     char pattern[64];
+    if (!out || cap == 0) return 0;
+    out[0] = '\0';
     int pn = snprintf(pattern, sizeof(pattern), "\"%s\"", key);
-    if (pn < 0 || (size_t)pn >= sizeof(pattern) || !out || cap == 0) return 0;
+    if (pn < 0 || (size_t)pn >= sizeof(pattern)) return 0;
     const char *p = json;
     while ((p = strstr(p, pattern)) != NULL) {
         if (p != json) {
@@ -330,12 +318,35 @@ static int json_get_string(const char *json, const char *key, char *out, size_t 
         ++q;
         size_t len = 0;
         while (*q != '\0' && *q != '"') {
-            char ch = *q++;
-            if (ch == '\\' && *q != '\0') ch = *q++;
-            if (len + 1 >= cap) return -1;
-            out[len++] = ch;
+            unsigned char ch = (unsigned char)*q++;
+            if (ch == '\\') {
+                if (*q == '\0') break;
+                char esc = *q++;
+                switch (esc) {
+                    case '"': ch = '"'; break;
+                    case '\\': ch = '\\'; break;
+                    case '/': ch = '/'; break;
+                    case 'b': ch = '\b'; break;
+                    case 'f': ch = '\f'; break;
+                    case 'n': ch = '\n'; break;
+                    case 'r': ch = '\r'; break;
+                    case 't': ch = '\t'; break;
+                    default:
+                        /* Keep parsing simple: reject unknown or \u escapes. */
+                        out[0] = '\0';
+                        return -1;
+                }
+            }
+            if (len + 1 >= cap) {
+                out[0] = '\0';
+                return -1;
+            }
+            out[len++] = (char)ch;
         }
-        if (*q != '"') return -1;
+        if (*q != '"') {
+            out[0] = '\0';
+            return -1;
+        }
         out[len] = '\0';
         return 1;
     }
@@ -366,8 +377,7 @@ static void status_summary(const char *line, char *out, size_t cap) {
     }
 }
 
-/* ------------------------------------------------------------------------- */
-/* Backend state and socket helpers.                                          */
+/* Backend state and socket helpers. */
 
 typedef struct {
     char socket_path[256];
@@ -491,11 +501,16 @@ static void *ojd_keepalive_main(void *arg) {
         pthread_mutex_unlock(&ctx->lock);
         if (stop || fd < 0) break;
 
-        /* Drain RumbleCommand lines (and detect a closed peer) without blocking. */
-        for (;;) {
+        /* Drain RumbleCommand lines, with a cap so a noisy peer cannot block
+         * shutdown or starve KeepAlive. */
+        size_t drained = 0;
+        while (drained < 64u * 1024u) {
             char scratch[512];
             ssize_t r = recv(fd, scratch, sizeof(scratch), MSG_DONTWAIT);
-            if (r > 0) continue;
+            if (r > 0) {
+                drained += (size_t)r;
+                continue;
+            }
             if (r == 0) {
                 pthread_mutex_lock(&ctx->lock);
                 if (!ctx->stop && ctx->thread_failed == 0) ctx->thread_failed = ECONNRESET;
@@ -617,18 +632,33 @@ static int ojd_open_session(ojd_ctx_t *ctx, char *err, size_t errcap) {
     }
     memcpy(addr.sun_path, ctx->socket_path, strlen(ctx->socket_path) + 1);
 
+    struct stat st;
+    if (lstat(ctx->socket_path, &st) != 0) {
+        set_err(err, errcap, "ojd: cannot check endpoint socket: %s", strerror(errno));
+        return -1;
+    }
+    if (!S_ISSOCK(st.st_mode)) {
+        set_err(err, errcap, "ojd: endpoint path is not a socket");
+        return -1;
+    }
+    if (st.st_uid != geteuid()) {
+        set_err(err, errcap, "ojd: endpoint socket is not owned by the current user");
+        return -1;
+    }
+
     fd = socket(AF_UNIX, SOCK_STREAM, 0);
     if (fd < 0) {
         set_err(err, errcap, "ojd: socket() failed: %s", strerror(errno));
         return -1;
     }
+    (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
 #ifdef SO_NOSIGPIPE
     int one = 1;
     (void)setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, (socklen_t)sizeof(one));
 #endif
     struct timeval snd_timeout;
-    snd_timeout.tv_sec = 1;
-    snd_timeout.tv_usec = 0;
+    snd_timeout.tv_sec = PADRIG_OJD_SEND_TIMEOUT_MS / 1000;
+    snd_timeout.tv_usec = (PADRIG_OJD_SEND_TIMEOUT_MS % 1000) * 1000;
     (void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &snd_timeout, (socklen_t)sizeof(snd_timeout));
     if (connect(fd, (struct sockaddr *)&addr, (socklen_t)sizeof(addr)) != 0) {
         set_err(err, errcap,

@@ -1,4 +1,4 @@
-/* backend_null.c — discards every event. */
+/* backend_null.c: discards every event. */
 #define _POSIX_C_SOURCE 200809L
 #include "padrig/backend.h"
 

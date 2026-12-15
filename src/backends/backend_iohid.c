@@ -1,13 +1,4 @@
-/* backend_iohid.c — experimental macOS virtual HID gamepad (IOHIDUserDevice).
- *
- * This backend is the direct, entitlement-gated path: creating an
- * IOHIDUserDevice needs the restricted entitlement
- * "com.apple.developer.hid.virtual.device", which must come from a signed
- * provisioning profile. On systems or builds without it, this backend fails
- * closed with an actionable diagnostic. It never attempts to bypass TCC, AMFI
- * or SIP. Use the "ojd" backend for a working virtual gamepad on stock macOS.
- *
- * On non-Apple platforms it compiles to an "unavailable" stub. */
+/* backend_iohid.c: experimental macOS virtual HID gamepad. See docs/backends.md. */
 #define _POSIX_C_SOURCE 200809L
 #include "padrig/backend.h"
 
@@ -138,11 +129,16 @@ static void iohid_ctx_free(iohid_ctx_t *ctx) {
     if (ctx->device) {
         IOHIDUserDeviceCancel(ctx->device);
         if (ctx->cancelled) {
-            (void)dispatch_semaphore_wait(ctx->cancelled,
-                                          dispatch_time(DISPATCH_TIME_NOW,
-                                                        (int64_t)(2 * NSEC_PER_SEC)));
+            if (dispatch_semaphore_wait(ctx->cancelled,
+                                        dispatch_time(DISPATCH_TIME_NOW,
+                                                      (int64_t)(2 * NSEC_PER_SEC))) != 0) {
+                /* The cancel handler may still reference the semaphore and
+                 * queue. Leak this context rather than risk a late signal. */
+                return;
+            }
         }
         CFRelease(ctx->device);
+        ctx->device = NULL;
     }
 #if defined(OS_OBJECT_USE_OBJC) && OS_OBJECT_USE_OBJC
     /* Dispatch objects are managed by the Objective-C runtime in that mode. */

@@ -1,12 +1,16 @@
-/* backend_inject.c — wire JSON lines to a UNIX domain stream socket.
+/* backend_inject.c: wire JSON lines to a UNIX domain stream socket.
  *
  * Intended for local scenario injection into a test harness or an injected
  * process listening on an AF_UNIX SOCK_STREAM socket. One JSON object per line,
  * identical bytes to the jsonl backend. Fails closed with an actionable error. */
 #define _POSIX_C_SOURCE 200809L
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE 1
+#endif
 #include "padrig/backend.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,6 +18,12 @@
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
+
+#ifdef MSG_NOSIGNAL
+#define PADRIG_INJECT_SEND_FLAGS MSG_NOSIGNAL
+#else
+#define PADRIG_INJECT_SEND_FLAGS 0
+#endif
 
 typedef struct {
     int fd;
@@ -35,7 +45,7 @@ static int inject_write(void *vctx, double time_s, const padrig_device_t *device
     buf[n++] = '\n';
     size_t off = 0;
     while (off < (size_t)n) {
-        ssize_t w = write(ctx->fd, buf + off, (size_t)n - off);
+        ssize_t w = send(ctx->fd, buf + off, (size_t)n - off, PADRIG_INJECT_SEND_FLAGS);
         if (w < 0) {
             if (errno == EINTR) continue;
             fprintf(stderr, "inject: write failed: %s\n", strerror(errno));
@@ -90,6 +100,11 @@ padrig_backend_t *padrig_backend_inject_open(const char *target, char *err, size
         if (err && errcap) snprintf(err, errcap, "inject: socket() failed: %s", strerror(errno));
         return NULL;
     }
+    (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
+#ifdef SO_NOSIGPIPE
+    int one = 1;
+    (void)setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, (socklen_t)sizeof(one));
+#endif
     if (connect(fd, (struct sockaddr *)&addr, (socklen_t)sizeof(addr)) != 0) {
         int saved = errno;
         close(fd);

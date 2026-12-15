@@ -1,4 +1,4 @@
-/* backend_ojd.h — internal helpers shared by the OJD backend and its unit tests. */
+/* backend_ojd.h: internal helpers shared by the OJD backend and its unit tests. */
 #ifndef PADRIG_BACKEND_OJD_H
 #define PADRIG_BACKEND_OJD_H
 

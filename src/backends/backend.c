@@ -1,4 +1,4 @@
-/* backend.c — backend registry, spec parsing and dispatch helpers. */
+/* backend.c: backend registry, spec parsing and dispatch helpers. */
 #define _POSIX_C_SOURCE 200809L
 #include "padrig/backend.h"
 #include "backend_internal.h"
@@ -110,12 +110,21 @@ padrig_backend_t *padrig_backend_open(const char *spec, char *err, size_t errcap
         return padrig_backend_ojd_open(colon ? arg : NULL, err, errcap);
     }
     if (namelen == 5 && strncmp(spec, "iohid", 5) == 0) {
+        if (colon) {
+            set_err(err, errcap, "iohid backend takes no argument (got \"%s\")", arg);
+            return NULL;
+        }
         padrig_device_t dev;
         padrig_device_init(&dev, 0);
         return padrig_backend_iohid_open(&dev, err, errcap);
     }
+    if (namelen == 0) {
+        set_err(err, errcap, "backend spec \"%s\" is missing a name", spec);
+        return NULL;
+    }
+    size_t shown = strlen(spec) > 96 ? 96 : strlen(spec);
     set_err(err, errcap, "unknown backend \"%.*s\" (run 'padrig backends')",
-            (int)(namelen > 64 ? 64 : namelen), spec);
+            (int)shown, spec);
     return NULL;
 }
 

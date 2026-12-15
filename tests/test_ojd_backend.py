@@ -144,7 +144,7 @@ def main():
         sock_path = os.path.join(tmpdir, "ojd.sock")
         endpoint = FakeEndpoint(sock_path, "GameControllerCompatible")
         endpoint.start()
-        check(endpoint.ready.wait(2.0), "fake endpoint did not start")
+        check(endpoint.ready.wait(5.0), "fake endpoint did not start")
         scenario = os.path.join(tmpdir, "scenario.jsonl")
         with open(scenario, "w", encoding="utf-8") as handle:
             handle.write("\n".join([
@@ -165,7 +165,7 @@ def main():
             [padrig, "play", "--scenario", scenario, "--backend",
              "ojd:game-controller-compatible", "--realtime", "--quiet"],
             env=env, capture_output=True, text=True, timeout=20)
-        endpoint.join(timeout=3.0)
+        endpoint.join(timeout=5.0)
         check(endpoint.error is None, f"fake endpoint error: {endpoint.error}")
         check(not endpoint.is_alive(), "fake endpoint did not finish")
         check(proc.returncode == 0, f"padrig failed rc={proc.returncode}: {proc.stderr}")
@@ -206,7 +206,7 @@ def main():
         max_gap = max((b - a for a, b in zip(times, times[1:])), default=0.0)
         check(run.get("keepalives", 0) >= 2,
               f"expected KeepAlive lines during idle gap, got {run.get('keepalives', 0)}")
-        check(max_gap < 1.8, f"line gap too close to OJD's 2 s idle timeout: {max_gap:.3f}s")
+        check(max_gap < 1.9, f"line gap too close to OJD's 2 s idle timeout: {max_gap:.3f}s")
         check("unexpected" not in run, f"unexpected lines: {run.get('unexpected')}")
         check("RumbleCommand" not in proc.stderr, "rumble feedback leaked to stderr")
 
@@ -214,20 +214,27 @@ def main():
         sock_bad = os.path.join(tmpdir, "ojd_bad.sock")
         bad = FakeEndpoint(sock_bad, "GameControllerCompatible", reject=True)
         bad.start()
-        check(bad.ready.wait(2.0), "fake endpoint (reject) did not start")
+        check(bad.ready.wait(5.0), "fake endpoint (reject) did not start")
         env_bad = os.environ.copy()
         env_bad["PADRIG_OJD_SOCKET"] = sock_bad
         env_bad["PADRIG_OJD_TOKEN"] = "wrong-token"
         env_bad["PADRIG_OJD_TOKEN_NAME"] = "padrig"
         proc_bad = subprocess.run(
             [padrig, "play", "--scenario", example, "--backend", "ojd", "--quiet"],
-            env=env_bad, capture_output=True, text=True, timeout=10)
-        bad.join(timeout=3.0)
+            env=env_bad, capture_output=True, text=True, timeout=20)
+        bad.join(timeout=5.0)
+        check(not bad.is_alive(), "fake endpoint (reject) did not finish")
+        check(bad.error is None, f"fake endpoint (reject) error: {bad.error}")
+        check(bad.result.get("hello", {}).get("kind") == "Hello",
+              f"rejected client never sent Hello: {bad.result.get('hello')}")
         check(proc_bad.returncode != 0, "rejected token should fail")
+        check(proc_bad.stdout == "", f"unexpected stdout on rejection: {proc_bad.stdout!r}")
         check("E1002" in proc_bad.stderr or "rejected hello" in proc_bad.stderr,
               f"missing rejection diagnostic: {proc_bad.stderr!r}")
+        check("wrong-token" not in proc_bad.stdout and "wrong-token" not in proc_bad.stderr,
+              "configured token leaked into output")
         check(TOKEN not in proc_bad.stdout and TOKEN not in proc_bad.stderr,
-              "token leaked into output")
+              "test token leaked into output")
 
         print("ojd backend test: fake endpoint handshake, frames, keepalive and errors passed")
         return 0

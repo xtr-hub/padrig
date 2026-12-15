@@ -1,4 +1,4 @@
-/* backend_jsonl.c — newline-delimited wire JSON backend (stdout or file). */
+/* backend_jsonl.c: newline-delimited wire JSON backend (stdout or file). */
 #define _POSIX_C_SOURCE 200809L
 #include "padrig/backend.h"
 
@@ -26,8 +26,7 @@ static int jsonl_write(void *vctx, const char *line, int n) {
         return -1;
     }
     if (ctx->capture) {
-        /* Same bytes the file/stream path writes; only the sink differs. This
-         * keeps `padrig expect` honest without a second formatter to drift. */
+        /* Same bytes as the file/stream path, so expect stays in sync with jsonl. */
         size_t need = ctx->len + (size_t)n + 2;
         if (need > ctx->cap) {
             size_t ncap = ctx->cap ? ctx->cap : 256;

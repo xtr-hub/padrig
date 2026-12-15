@@ -1,4 +1,4 @@
-/* backend_dump.c — human-readable trace backend (stdout or file). */
+/* backend_dump.c: human-readable trace backend (stdout or file). */
 #define _POSIX_C_SOURCE 200809L
 #include "padrig/backend.h"
 

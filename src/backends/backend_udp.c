@@ -1,8 +1,9 @@
-/* backend_udp.c — wire JSON datagrams to host:port over UDP. */
+/* backend_udp.c: wire JSON datagrams to host:port over UDP. */
 #define _POSIX_C_SOURCE 200809L
 #include "padrig/backend.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <netdb.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -28,12 +29,15 @@ static int udp_send(void *vctx, double time_s, const padrig_device_t *device, in
         fprintf(stderr, "udp: JSON formatting overflow\n");
         return -1;
     }
-    ssize_t sent = send(ctx->fd, buf, (size_t)n, 0);
-    if (sent != (ssize_t)n) {
-        fprintf(stderr, "udp: send failed: %s\n", strerror(errno));
-        return -1;
+    for (;;) {
+        ssize_t sent = send(ctx->fd, buf, (size_t)n, 0);
+        if (sent < 0 && errno == EINTR) continue;
+        if (sent != (ssize_t)n) {
+            fprintf(stderr, "udp: send failed: %s\n", strerror(errno));
+            return -1;
+        }
+        return 0;
     }
-    return 0;
 }
 
 static int udp_connect(void *vctx, double time_s, const padrig_device_t *device) {
@@ -115,6 +119,7 @@ padrig_backend_t *padrig_backend_udp_open(const char *target, char *err, size_t 
     for (struct addrinfo *ai = res; ai; ai = ai->ai_next) {
         fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
         if (fd < 0) { saved_errno = errno; continue; }
+        (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
         if (connect(fd, ai->ai_addr, ai->ai_addrlen) == 0) break;
         saved_errno = errno;
         close(fd);
