@@ -13,6 +13,7 @@ fail() {
 }
 
 [ -x "$ROOT/build/padrig" ] || fail "build/padrig missing (run make first)"
+expected_version=$("$ROOT/build/padrig" version)
 
 if command -v python3 >/dev/null 2>&1 && python3 -m pip --version >/dev/null 2>&1; then
     build_flags=""
@@ -22,10 +23,12 @@ if command -v python3 >/dev/null 2>&1 && python3 -m pip --version >/dev/null 2>&
     # shellcheck disable=SC2086
     python3 -m pip install --quiet --disable-pip-version-check --no-deps \
         $build_flags --target "$tmp/py" ./bindings/python
-    PYTHONPATH="$tmp/py" PADRIG_BIN="$ROOT/build/padrig" python3 - <<'PY'
+    PYTHONPATH="$tmp/py" PADRIG_BIN="$ROOT/build/padrig" \
+        EXPECTED_VERSION="$expected_version" python3 - <<'PY'
+import os
 import padrig
 
-assert padrig.version() == "padrig 0.1.0", padrig.version()
+assert padrig.version() == os.environ["EXPECTED_VERSION"], padrig.version()
 assert padrig.validate("examples/press_a.jsonl").ok
 mapped = padrig.play("examples/press_a.jsonl", backend="jsonl", remap="A=B,B=A")
 assert '"buttons":8192' in mapped.stdout
@@ -36,14 +39,15 @@ else
 fi
 
 if command -v npm >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
-    (cd bindings/node && npm pack --silent --pack-destination "$tmp" >/dev/null)
-    tgz="$tmp/padrig-0.1.0.tgz"
+    tgz_name=$(cd bindings/node && npm pack --silent --pack-destination "$tmp")
+    tgz="$tmp/$tgz_name"
     [ -f "$tgz" ] || fail "npm pack did not create $tgz"
     npm install --silent --ignore-scripts --no-audit --no-fund \
         --prefix "$tmp/node_app" "$tgz"
-    NODE_PATH="$tmp/node_app/node_modules" PADRIG_BIN="$ROOT/build/padrig" node - <<'JS'
+    NODE_PATH="$tmp/node_app/node_modules" PADRIG_BIN="$ROOT/build/padrig" \
+        EXPECTED_VERSION="$expected_version" node - <<'JS'
 const padrig = require("padrig");
-if (padrig.version() !== "padrig 0.1.0") {
+if (padrig.version() !== process.env.EXPECTED_VERSION) {
   throw new Error("unexpected version: " + padrig.version());
 }
 const r = padrig.play("examples/press_a.jsonl", { backend: "jsonl", remap: "A=B,B=A" });

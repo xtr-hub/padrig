@@ -6,4 +6,7 @@ cd "$ROOT"
 make clean
 make
 make test
+make test-install
+make test-packages
+./scripts/check-examples.sh
 echo "OK: build and tests passed"

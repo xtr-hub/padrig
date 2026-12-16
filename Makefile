@@ -9,7 +9,7 @@ INCLUDEDIR ?= $(PREFIX)/include
 PKGCONFIGDIR ?= $(LIBDIR)/pkgconfig
 UNAME_S := $(shell uname -s)
 
-CPPFLAGS += -Iinclude
+CPPFLAGS += -Iinclude -DPADRIG_VERSION='"$(VERSION)"'
 CFLAGS ?= -O2
 CFLAGS += -std=c99 -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion -pthread -fPIC
 LDLIBS ?=
@@ -58,8 +58,7 @@ $(BUILD_DIR)/padrig: $(CLI_OBJS) $(STATIC_LIB)
 	@mkdir -p $(dir $@)
 	$(CC) $(LDFLAGS) -o $@ $(CLI_OBJS) $(STATIC_LIB) $(LDLIBS)
 
-# The CLI and every test link the same static archive, so `make install` ships
-# one implementation of the core/backends plus a pkg-config file for consumers.
+# Link everything against the same static archive that `make install` ships.
 $(STATIC_LIB): $(LIB_OBJS)
 	@mkdir -p $(dir $@)
 	rm -f $@
@@ -71,7 +70,8 @@ $(BUILD_DIR)/test_padrig: $(TEST_OBJS) $(STATIC_LIB)
 
 $(PC_FILE): packaging/padrig.pc.in Makefile FORCE
 	@mkdir -p $(dir $@)
-	sed -e 's|@PREFIX@|$(PREFIX)|g' -e 's|@VERSION@|$(VERSION)|g' \
+	sed -e 's|@PREFIX@|$(PREFIX)|g' -e 's|@LIBDIR@|$(LIBDIR)|g' \
+		-e 's|@INCLUDEDIR@|$(INCLUDEDIR)|g' -e 's|@VERSION@|$(VERSION)|g' \
 		-e 's|@LIBS@|$(PKG_LIBS)|g' $< > $@
 
 FORCE:
@@ -93,17 +93,15 @@ test: $(BUILD_DIR)/padrig $(BUILD_DIR)/test_padrig
 	./$(BUILD_DIR)/padrig play --scenario examples/press_a.jsonl --backend jsonl --remap 'A=B,B=A' --quiet | grep -q '"buttons":8192'
 	./$(BUILD_DIR)/padrig play --scenario examples/press_a.jsonl --backend jsonl --remap-file examples/switch_layout.remap --quiet | grep -q '"buttons":8192'
 	./$(BUILD_DIR)/padrig expect --scenario examples/gate_matrix.jsonl --expected tests/golden/gate_matrix.wire.jsonl --quiet
-	sh tests/test_cli_expect.sh ./$(BUILD_DIR)/padrig
-	sh tests/test_cli_remap.sh ./$(BUILD_DIR)/padrig
-	sh tests/test_cli_playback.sh ./$(BUILD_DIR)/padrig
+	sh tests/test-cli-expect.sh ./$(BUILD_DIR)/padrig
+	sh tests/test-cli-remap.sh ./$(BUILD_DIR)/padrig
+	sh tests/test-cli-playback.sh ./$(BUILD_DIR)/padrig
 	./$(BUILD_DIR)/padrig validate --scenario examples/synthetic_gates.jsonl
 	./$(BUILD_DIR)/padrig play --scenario examples/synthetic_gates.jsonl --backend jsonl --quiet > /dev/null
 	@if command -v python3 >/dev/null 2>&1; then \
 		python3 scripts/timeline_replay.py --scenario examples/synthetic_gates.jsonl --check; \
 		python3 tests/test_ojd_backend.py ./build/padrig; \
 	fi
-	# The bindings are thin wrappers around the CLI; if Python or Node is not
-	# installed on a dev box, the C/CLI tests above still stand on their own.
 	@if command -v python3 >/dev/null 2>&1; then \
 		PYTHONPATH=bindings/python PADRIG_BIN="$(CURDIR)/$(BUILD_DIR)/padrig" \
 			python3 -m unittest discover -s bindings/python/tests -q; \
@@ -113,13 +111,11 @@ test: $(BUILD_DIR)/padrig $(BUILD_DIR)/test_padrig
 			node --test bindings/node/test/*.test.js; \
 	fi
 
-# These two checks install/package into throwaway directories; the normal
-# build tree keeps its default PREFIX. Run them before cutting a release.
 test-install:
-	sh tests/test_install.sh
+	sh tests/test-install.sh
 
 test-packages: all
-	sh tests/test_packages.sh
+	sh tests/test-packages.sh
 
 install: all
 	$(INSTALL) -d $(DESTDIR)$(BINDIR) $(DESTDIR)$(LIBDIR) \

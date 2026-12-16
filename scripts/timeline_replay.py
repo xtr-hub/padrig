@@ -88,13 +88,17 @@ def load_scenario(path):
     return events
 
 
+def round_half_away(value):
+    return int(value + 0.5) if value >= 0 else int(value - 0.5)
+
+
 def flatten(events, offset_ms=0.0, speed=1.0):
     if speed <= 0:
         die("--speed must be > 0")
     out = []
 
     def push(t, fields):
-        item = {"at_ms": int(round(offset_ms + t * 1000.0 / speed))}
+        item = {"at_ms": round_half_away(offset_ms + t * 1000.0 / speed)}
         item.update(fields)
         out.append(item)
 
@@ -129,7 +133,7 @@ def flatten(events, offset_ms=0.0, speed=1.0):
             value = obj.get("value")
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not (0 <= value <= 255):
                 die("%s: trigger \"value\" must be 0..255" % where)
-            push(t, {"op": "trigger", "axis": axis, "value": int(round(value))})
+            push(t, {"op": "trigger", "axis": axis, "value": round_half_away(value)})
         elif op == "stick":
             stick = str(obj.get("stick", "")).lower()
             if stick not in ("left", "right", "l", "r"):
@@ -150,9 +154,12 @@ def main(argv=None):
     ap.add_argument("--scenario", required=True, help="input padrig JSONL scenario")
     ap.add_argument("--out", default="-", help="output file or FIFO ('-' = stdout)")
     ap.add_argument("--realtime", action="store_true", help="sleep according to at_ms before writing each line")
-    ap.add_argument("--speed", type=float, default=1.0, help="playback speed for --realtime (default 1.0)")
-    ap.add_argument("--offset-ms", type=float, default=0.0, help="milliseconds added to every at_ms (default 0)")
-    ap.add_argument("--check", action="store_true", help="validate only; write nothing")
+    ap.add_argument("--speed", type=float, default=1.0,
+                    help="time scale for at_ms and --realtime pacing (default 1.0)")
+    ap.add_argument("--offset-ms", type=float, default=0.0,
+                    help="milliseconds added to every at_ms (default 0)")
+    ap.add_argument("--check", action="store_true",
+                    help="validate only; do not emit a timeline")
     args = ap.parse_args(argv)
 
     events = load_scenario(args.scenario)

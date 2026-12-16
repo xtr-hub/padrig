@@ -3,7 +3,7 @@
 set -eu
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
-[ -x build/padrig ] || make
+make -s
 count="$(./build/padrig play --scenario examples/gate_matrix.jsonl --backend jsonl --quiet | wc -l | tr -d ' ')"
 [ "$count" -eq 38 ] || { echo "gate_matrix expected 38 jsonl lines, got $count" >&2; exit 1; }
 for f in examples/*.jsonl; do
