@@ -1,30 +1,22 @@
-# `padrig` Node.js binding
+# padrig Node.js binding
 
-Zero-dependency Node.js (CommonJS) API for the `padrig` deterministic gamepad
-test lab. It spawns the `padrig` executable directly with `shell: false`, so
-arguments are passed exactly as an argv array and there is no shell quoting
-layer to worry about. It works with Node's built-in test runner, Jest, Vitest,
-Mocha, or a plain CI script on macOS and Linux. TypeScript declarations ship in
-`index.d.ts`.
+CommonJS wrapper around the padrig CLI with TypeScript declarations in
+`index.d.ts`. It launches the executable with `shell: false` and requires Node
+18.8 or newer. Tests run on macOS and Linux with Node's built-in `node:test`
+runner.
 
 ## Install
 
-Build the CLI first (`make`), then install the local package:
+Build the CLI first with `make`, then install the local package:
 
 ```sh
 npm install ./bindings/node
-```
-
-The binding finds `padrig` via `PADRIG_BIN`, the `binary` option, or `padrig` on
-`PATH`. In CI, point `PADRIG_BIN` at the exact binary you built:
-
-```sh
 export PADRIG_BIN="$PWD/build/padrig"
 ```
 
-The package contains only `index.js`, `index.d.ts`, `README.md`, and
-`package.json`; it has no runtime dependencies and no install scripts. Node 18.8
-or newer is required.
+The binding chooses its executable in this order: the `binary` option, then
+`PADRIG_BIN`, then the padrig executable on `PATH`. The package contains `index.js`,
+`index.d.ts`, `README.md`, and `package.json`.
 
 ## Use
 
@@ -41,7 +33,7 @@ const result = padrig.play('examples/press_a.jsonl', {
 });
 assert.match(result.stdout, /"buttons":8192/);
 
-// Golden snapshot: throws PadrigError on mismatch (exit 1)
+// Golden snapshot; throws PadrigError on mismatch
 padrig.expect(
   'examples/gate_matrix.jsonl',
   'tests/golden/gate_matrix.wire.jsonl',
@@ -50,48 +42,47 @@ padrig.expect(
 // Refresh a snapshot
 padrig.expect('examples/press_a.jsonl', 'press_a.wire.jsonl', { update: true });
 
-// Async variants return promises (shown inside an async function because
-// CommonJS files do not allow top-level await)
+// Async variants return promises
 async function demoTimeline() {
   const mapped = await padrig.remapAsync('examples/demo.jsonl', {
     remapFile: 'examples/switch_layout.remap',
   });
   console.log(mapped.stdout);
 }
+demoTimeline().catch((err) => {
+  console.error(err);
+  process.exitCode = 1;
+});
+```
 
-// For long-running commands, start the process yourself and stop it when done
+`runAsync` and the `*Async` helpers resolve only after the process exits; use
+`spawn` for long-running processes and call `child.kill('SIGINT')` when
+finished.
+
+```js
 function startLoop() {
   const child = padrig.spawn([
     'play', '--scenario', 'examples/gate_matrix.jsonl',
     '--backend', 'ojd', '--realtime', '--loop', '--quiet',
   ], { stdio: 'inherit' });
   child.on('error', (err) => console.error('could not start padrig:', err.message));
-  // Later, when the test ends: child.kill('SIGINT')
   return child;
 }
 ```
 
-`runAsync` waits for the process to exit, so use `spawn` (or your test
-runner's process helpers) for `--loop`.
-
-Commands return `{ args, status, signal, stdout, stderr }`. Non-zero exits
-throw `PadrigError` with `.status`, `.stdout`, `.stderr`, and `.result`; pass
-`check: false` to inspect a failure without throwing. A missing binary throws
-`PadrigNotFoundError`.
-
-For a long-running `--loop`, use `runAsync` (or spawn the CLI yourself) and
-stop it with a signal when your test is done. The async helpers resolve only
-after the process closes.
+`validate`, `play`, `expect`, `remap`, and `demo` return
+`{ args, status, signal, stdout, stderr }`. `version()` and `versionAsync()`
+return the CLI version line, for example `padrig 0.1.0`; `spawn()` returns a
+`ChildProcess`. Non-zero exits throw `PadrigError` unless you pass
+`check: false`; the error has `.status`, `.stdout`, `.stderr`, and `.result`.
+The sync and async helpers throw `PadrigNotFoundError` when the binary is
+missing, while `spawn` emits an `'error'` event on the child.
 
 ## Security and Linux notes
 
-The wrapper never enables a shell, never passes environment values as
-arguments, and does not add `PADRIG_OJD_TOKEN` or other environment variables to
-errors. `PADRIG_BIN` is executed directly, so pin it to an absolute path in CI.
-Result objects include stdout/stderr from `padrig`; log them only as you would
-log any other test output. The package has no dependencies and no lifecycle
-scripts (`npm install --ignore-scripts` works). It is plain JavaScript and runs
-on Linux as well as macOS. See [`docs/security.md`](../../docs/security.md) and
+The child inherits the parent environment or the custom `options.env` you
+pass. Pin `PADRIG_BIN` to an absolute path in CI. See
+[`docs/security.md`](../../docs/security.md) and
 [`docs/linux.md`](../../docs/linux.md).
 
 Run the tests with:

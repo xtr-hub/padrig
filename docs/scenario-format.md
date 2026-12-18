@@ -1,6 +1,6 @@
-# Scenario format (JSONL)
+# Scenario format: JSONL
 
-A scenario is a UTF-8 text file with **one flat JSON object per line**. Blank
+A scenario is a UTF-8 text file with one flat JSON object per line. Blank
 lines and lines whose first non-space character is `#` are comments and are
 ignored. The machine-readable schema lives in
 [`config/scenario.schema.json`](../config/scenario.schema.json).
@@ -9,43 +9,43 @@ ignored. The machine-readable schema lives in
 
 | Field   | Type   | Rules |
 |---------|--------|-------|
-| `t`     | number | seconds, `>= 0`, non-decreasing across the file (going backwards is a line-numbered error) |
+| `t`     | number | seconds, >= 0, non-decreasing across the file; backwards timestamps fail with a line number |
 | `op`    | string | one of `connect`, `disconnect`, `press`, `release`, `button`, `trigger`, `stick`, `neutral` |
-| `index` | integer | `0..3`, optional; used by `connect` (default 0) |
+| `index` | integer | 0 to 3, optional, default 0; selects the device index on `connect`, and `disconnect` carries it in wire output |
 
-The parser is intentionally minimal and dependency-free: flat objects only,
-no nested JSON, no arrays. Unknown `op` values are rejected with the line number.
+The parser reads flat objects only. Extra fields are ignored. Unknown `op` values, non-finite numbers, fractional `index` values,
+and bad ranges are rejected with a line number. Trigger axis and stick tokens
+are case-sensitive; accepted spellings are listed below.
 
 ## Operations
 
 | `op` | Extra fields | Meaning |
 |------|--------------|---------|
-| `connect` | `index` (optional) | marks the device connected and selects its index; does not clear state |
-| `disconnect` | – | marks the device disconnected and resets input state to neutral |
-| `neutral` | – | clears buttons, triggers and sticks to zero |
-| `press` / `release` | `button` | sets/clears one button bit |
-| `button` | `button`, `pressed` (boolean) | absolute button state |
-| `trigger` | `axis` (`LT`/`RT`/`left`/`right`), `value` (`0..255`, rounded) | sets one analog trigger |
-| `stick` | `stick` (`left`/`right`/`L`/`R`), `x`, `y` (`-1.0..1.0`) | sets stick axes; rounding is half away from zero |
+| `connect` | `index`, optional | marks the device connected, selects its index, and preserves input state |
+| `disconnect` | `index`, optional | marks the device disconnected and resets input state to neutral |
+| `neutral` | none | clears buttons, triggers and sticks to zero |
+| `press` / `release` | `button` | sets or clears one button bit |
+| `button` | `button`, `pressed` boolean | absolute button state |
+| `trigger` | `axis`: `LT` or `lt` or `left`, or `RT` or `rt` or `right`; `value`: 0 to 255, rounded | sets one analog trigger |
+| `stick` | `stick`: `left`, `right`, `L`, or `R`; `x` and `y`: -1.0 to 1.0 | sets stick axes; rounding is half away from zero |
 
-Inputs are ignored (state unchanged) while the device is disconnected.
-`press`/`release`/`button`/`trigger`/`stick`/`neutral` events emit an update
-when the device is connected. During the first pass the CLI passes the scenario
-timestamp unchanged to backend callbacks; `--realtime` controls pacing and
-`--speed` scales it. `--repeat N` and `--loop` offset each later pass by the
-scenario's final timestamp so timestamps continue instead of going backwards;
-`--loop` requires a positive final timestamp. See
-[`verification.md`](verification.md) for playback and verification workflows.
+Inputs are ignored and state stays unchanged while the device is disconnected.
+When connected, the input ops above emit an update. On the first pass the CLI
+passes scenario timestamps unchanged to backend callbacks; `--realtime` controls
+pacing, and `--speed` scales it and turns on realtime pacing. `--repeat N` and
+`--loop` add a per-pass offset so timestamps continue forward. Each pass starts
+from a neutral device; `--loop` requires a positive final timestamp. See
+[`verification.md`](verification.md) for playback workflows.
 
 ### Button names
 
 Canonical names: `DPAD_UP`, `DPAD_DOWN`, `DPAD_LEFT`, `DPAD_RIGHT`, `START`,
 `BACK`, `L3`, `R3`, `LB`, `RB`, `GUIDE`, `A`, `B`, `X`, `Y`.
 
-Accepted aliases (case-insensitive): `L1`/`LEFT_SHOULDER` → LB,
-`R1`/`RIGHT_SHOULDER` → RB, `SELECT`/`VIEW` → BACK, `MENU` → START,
-`HOME` → GUIDE, `LEFT_STICK` → L3, `RIGHT_STICK` → R3, `UP`/`DOWN`/`LEFT`/`RIGHT`
-→ D-pad directions.
+Accepted aliases are case-insensitive. `L1` and `LEFT_SHOULDER` map to LB,
+`R1` and `RIGHT_SHOULDER` to RB, `SELECT` and `VIEW` to BACK, `MENU` to START,
+`HOME` to GUIDE, `LEFT_STICK` to L3, `RIGHT_STICK` to R3, and `UP`, `DOWN`,
+`LEFT`, `RIGHT` to D-pad directions.
 
 ## Example
 
@@ -62,16 +62,15 @@ Accepted aliases (case-insensitive): `L1`/`LEFT_SHOULDER` → LB,
 
 Ready-to-run scenarios live in [`examples/`](../examples):
 
-- `press_a.jsonl` — minimal press/release + trigger + stick
-- `demo.jsonl` — README quick-start demo
-- `gate_matrix.jsonl` — deterministic matrix covering all mapped buttons
-  (including all four D-pad directions), both triggers, and both sticks in all
-  four directions; useful as a reusable "scenario injection" input for
-  gate/integration tests
+- `press_a.jsonl`: minimal press/release, trigger, and stick
+- `demo.jsonl`: 12-event tour
+- `synthetic_gates.jsonl`: trigger and stick sweep
+- `gate_matrix.jsonl`: every canonical button, both triggers, and each stick
+  moved up, down, left, and right
+- `walk_and_jump.jsonl`: small gameplay-like sequence
 
 `make test` validates `examples/press_a.jsonl` through the CLI, and the unit
 tests cover one example per operation.
 
-To apply a control mapping while validating, playing, or rewriting a scenario,
-see [docs/remapping.md](remapping.md) (`--remap`, `--remap-file`, and
-`padrig remap`).
+Control mapping: see [docs/remapping.md](remapping.md) (`--remap`,
+`--remap-file`, and `padrig remap`).

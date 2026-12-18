@@ -1,73 +1,69 @@
-# Control remapping (`--remap`, `--remap-file`, `padrig remap`)
+# Control remapping
 
-`padrig` can apply a simultaneous one-to-one control mapping to scenario events
-before they reach any backend, and can write the mapped scenario back out as
-canonical JSONL. Remapping is available on every command that consumes a
-scenario:
+padrig can apply a one-to-one control mapping to scenario events before they
+reach a backend. `--remap` and `--remap-file` work with `validate`, `expect`,
+`play`, and `demo`. `padrig remap` writes the mapped scenario as canonical JSONL.
 
 ```sh
-padrig validate --scenario PATH [--remap SPEC | --remap-file PATH]
+padrig validate --scenario PATH [--remap SPEC | --remap-file PATH] [--quiet]
+padrig expect --scenario PATH --expected PATH [--update] [--remap SPEC | --remap-file PATH] [--quiet]
 padrig remap --scenario PATH (--remap SPEC | --remap-file PATH) [--output PATH] [--quiet]
 padrig play --scenario PATH [--backend SPEC] [--remap SPEC | --remap-file PATH] ...
 padrig demo [--backend SPEC] [--remap SPEC | --remap-file PATH] ...
 ```
 
 `--remap` and `--remap-file` are mutually exclusive. Remapping rewrites button
-and trigger events as they are played or written; it does not modify the input
-scenario file or backend protocol. The mapped state is what `dump`, `jsonl`,
-`udp`, `inject`, `ojd`, and every other backend observes.
+and trigger events as they are played or written; input scenario files and
+backend protocols remain unchanged. With `play --repeat` or `play --loop`, the
+mapping is applied on every pass.
 
-## Inline syntax (`--remap`)
+## Inline syntax with --remap
 
-`SPEC` is a comma-separated list of `SRC=DST` pairs:
+`SPEC` is a comma-separated list of `SRC=DST` pairs. Buttons accept the same
+names and aliases as scenario operations; `docs/scenario-format.md` has the full
+list. Triggers are `LT` and `RT` only. They map to each other; buttons cannot map
+to triggers and triggers cannot map to buttons. Names are case-insensitive, and
+spaces around names, `=`, and commas are ignored.
 
-- **Buttons:** any name accepted by the scenario `press`/`release`/`button` ops
-  (`A`, `B`, `X`, `Y`, `LB`, `RB`, `START`, `BACK`, `GUIDE`, `L3`, `R3`,
-  `DPAD_UP`, `DPAD_DOWN`, `DPAD_LEFT`, `DPAD_RIGHT`, plus aliases such as `L1`,
-  `R1`, `VIEW`, `MENU`, `HOME`, `UP`, `DOWN`, `LEFT`, `RIGHT`).
-- **Triggers:** `LT` and `RT` only. They map to each other; buttons cannot map
-  to triggers and triggers cannot map to buttons.
-- Names are case-insensitive; spaces around names, `=`, and commas are ignored.
-
-Mappings are **simultaneous**, not applied left to right. A swap must list
-both directions, and the mapping must form a one-to-one permutation across all
-buttons and triggers; unlisted controls keep their identity mapping:
+Mappings are simultaneous. A swap must list both directions, and the mapping
+must form a one-to-one permutation across all buttons and triggers. Unlisted
+controls keep their identity mapping:
 
 ```sh
 # swap A and B
 --remap 'A=B,B=A'
 
-# full Xbox <-> Switch-style layout swap (LB/RB are unchanged)
+# Xbox-style face-button and trigger swap (LB/RB are unchanged)
 --remap 'A=B,B=A,X=Y,Y=X,LT=RT,RT=LT'
 
 # three-way cycle
 --remap 'LB=RB,RB=START,START=LB'
 ```
 
-The following specs are rejected with a clear error because the mapping is not
-one-to-one or mixes buttons with triggers:
+The following specs are rejected:
 
 ```sh
---remap 'A=B'              # B is still identity, so A and B both map to B
---remap 'A=B,B=X'          # B maps to X while X remains X
---remap 'LT=RT'            # RT is still identity; specify RT=LT too
---remap 'A=RT'             # buttons and triggers are separate
---remap 'A=B,A=X'          # source A is listed twice
+--remap 'A=B'              # duplicate target B
+--remap 'A=B,B=X'          # duplicate target X
+--remap 'LT=RT'            # missing inverse
+--remap 'A=RT'             # mixed control kinds
+--remap 'A=B,A=X'          # duplicate source A
 --remap 'A=B,B=A,'         # trailing comma
 ```
 
-## Remap files (`--remap-file`)
+## Remap files with --remap-file
 
 `--remap-file PATH` reads the same `SRC=DST` pairs from a plain UTF-8 text file:
 
-- One or more pairs per line; commas between pairs are optional.
+- Separate pairs with commas, or put each pair on its own line. Commas are
+  required between pairs on the same line.
 - Blank lines are ignored.
 - `#` starts a comment that runs to the end of the line, so inline comments
   work too.
 - Whitespace around names, `=`, and commas is ignored.
 
 The bundled [`examples/switch_layout.remap`](../examples/switch_layout.remap)
-is a complete example:
+is an example:
 
 ```text
 # Example remap file: swap Nintendo-style face buttons and triggers to Xbox positions.
@@ -76,15 +72,13 @@ X=Y, Y=X
 LT=RT, RT=LT
 ```
 
-An empty file (or one containing only comments) is rejected, as are the same
-non-permutation mistakes listed above. Use `validate --remap-file PATH` to check
-a mapping without playing a scenario.
+Empty files and comment-only files are rejected, as are the same
+non-permutation mistakes listed above.
 
-## Writing mapped scenarios (`padrig remap`)
+## Writing mapped scenarios with padrig remap
 
 `padrig remap` applies a mapping to a scenario and writes the result as canonical
-JSONL instead of playing it. This is useful for producing a fixed variant
-scenario for another tool:
+JSONL:
 
 ```sh
 # write canonical remapped JSONL to stdout
@@ -100,15 +94,10 @@ scenario for another tool:
 - Output is canonical scenario JSONL: one object per event, comments and blank
   lines removed, fixed field order, and normalized numbers. The output passes
   `padrig validate` and can be replayed with `padrig play`.
-- `--output PATH` writes to a file; the default (or `--output -`) writes to
-  stdout. A one-line summary goes to stderr unless `--quiet` is given.
-- The input scenario is fully loaded and every mapped event is formatted before
-  the output is opened. A bad scenario or bad mapping therefore leaves an
-  existing `--output` file untouched, and `--output` may safely name the same
-  file as `--scenario`.
-- Playing a remapped scenario file is equivalent to playing the original with
-  the same `--remap` / `--remap-file` option.
-- With `--repeat N` or `--loop`, the mapping is applied on every repeated pass.
+- `--output PATH` writes to a file. By default, or with `--output -`, output
+  goes to stdout. A one-line summary goes to stderr unless `--quiet` is given.
+- The input scenario is loaded and every mapped event is formatted before the
+  output is opened. `--output` may equal `--scenario`.
 
 ## Examples
 
@@ -125,9 +114,3 @@ scenario for another tool:
 ./build/padrig play --scenario examples/demo.jsonl --backend ojd \
   --remap 'A=B,B=A,X=Y,Y=X,LT=RT,RT=LT' --realtime
 ```
-
-`--remap` / `--remap-file` apply to synthetic `padrig` scenario input. To remap a
-physical controller at the macOS input layer (for example switching a
-Nintendo-layout controller to Xbox button positions for a remote-play client),
-configure a remapping profile in OpenJoystickDriver or another HID remapper;
-`padrig` itself does not claim physical controllers.

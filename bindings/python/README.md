@@ -1,29 +1,22 @@
-# `padrig` Python binding
+# padrig Python binding
 
-A small, dependency-free Python API for the `padrig` deterministic gamepad test
-lab. It runs the `padrig` executable via `subprocess` without a shell, so there
-is no C extension to build, no ctypes ABI to chase, and no surprise shell
-quoting. It fits pytest, unittest, or a plain CI script, and works the same way
-on macOS and Linux.
+Python wrapper around the padrig CLI for tests and automation scripts. It is
+pure Python, passes arguments to the executable as a list, and runs on macOS
+and Linux. The tests use `unittest`.
 
 ## Install
 
-Build the CLI first (`make`), then install this package from the repository:
+Build the CLI first with `make`, then install this package:
 
 ```sh
 pip install ./bindings/python
-```
-
-The binding finds `padrig` via `PADRIG_BIN`, an explicit `padrig.Padrig(binary=...)`,
-or `padrig` on `PATH`. Setting an absolute `PADRIG_BIN` is the most predictable
-choice in CI:
-
-```sh
 export PADRIG_BIN="$PWD/build/padrig"
 ```
 
-The package has no install hooks and does not bundle a binary; upgrade `padrig`
-and the binding independently. Python 3.9 or newer is supported.
+The binding chooses its executable in this order: an explicit
+`padrig.Padrig(binary=...)`, then `PADRIG_BIN`, then the padrig executable on `PATH`. An
+absolute `PADRIG_BIN` is the most predictable choice in CI. Python 3.9 or
+newer is supported. Build and install the CLI separately.
 
 ## Use
 
@@ -41,13 +34,13 @@ result = padrig.play(
 )
 assert '"buttons":8192' in result.stdout
 
-# Golden-snapshot assertion (raises padrig.PadrigError on mismatch; exit 1)
+# Golden snapshot; raises PadrigError on mismatch
 padrig.expect(
     "examples/gate_matrix.jsonl",
     "tests/golden/gate_matrix.wire.jsonl",
 )
 
-# Refresh a snapshot
+# Refresh a snapshot after a reviewed change
 padrig.expect("examples/press_a.jsonl", "press_a.wire.jsonl", update=True)
 
 # Reusable client with an explicit binary path
@@ -55,36 +48,34 @@ client = padrig.Padrig("/opt/padrig/bin/padrig")
 mapped = client.remap("examples/demo.jsonl", remap_file="examples/switch_layout.remap")
 print(mapped.stdout)
 
-# Long-running / streaming processes (for example --loop with the ojd backend)
+# A finite child process; call communicate() to wait and collect output
 proc = client.popen(
-    ["play", "--scenario", "examples/gate_matrix.jsonl", "--backend", "ojd",
-     "--realtime", "--loop", "--quiet"],
+    ["play", "--scenario", "examples/gate_matrix.jsonl", "--backend", "jsonl",
+     "--repeat", "2", "--quiet"],
     stdout=subprocess.PIPE,
     stderr=subprocess.PIPE,
 )
+stdout, stderr = proc.communicate()
 ```
 
-Every helper returns a `CommandResult(returncode, stdout, stderr, args, ok)`.
-Non-zero exits raise `padrig.PadrigError` by default, with `.returncode`,
-`.stdout`, `.stderr`, and `.result`; pass `check=False` to inspect failures
-without exceptions. Missing binaries raise `padrig.PadrigNotFoundError`.
+`validate`, `play`, `expect`, `remap`, and `demo` return a `CommandResult` with
+`args`, `returncode`, `stdout`, `stderr`, and an `ok` property. `version()`
+returns the CLI version line, for example `padrig 0.1.0`; `popen()` returns a
+`subprocess.Popen`. Non-zero exits raise `PadrigError` unless you pass
+`check=False`; the error has `.returncode`, `.stdout`, `.stderr`, and `.result`.
+Missing binaries raise `PadrigNotFoundError`.
 
-Environment variables such as `PADRIG_OJD_TOKEN` are inherited by the child
-process. Tokens are never put in arguments by this binding, and errors carry
-the command's stdout/stderr rather than your environment. For long-running
-processes, remember that `proc` is a normal `subprocess.Popen`—send it
-`SIGINT` when the test ends so `padrig` can close the backend cleanly.
+The child inherits environment variables such as `PADRIG_OJD_TOKEN`; errors
+include the command's stdout and stderr. For a long-running `play --loop`
+process, keep the `Popen` handle and send it `SIGINT` when the test ends; OJD
+must be configured for the ojd backend.
 
 ## Linux and security notes
 
-The binding is pure Python and uses only POSIX-friendly process APIs; it is
-tested on Linux in CI. It never invokes a shell, so scenario paths and remap
-specs cannot be reinterpreted by `/bin/sh`. Treat `PADRIG_BIN` like any other
-executable in your test environment: pin it to an absolute path in CI so a
-different `padrig` earlier in `PATH` cannot be picked up. The package has no
-runtime dependencies and no setup/install scripts. See
+The wrapper invokes the CLI with argv arrays. Pin `PADRIG_BIN` to an absolute
+path in CI to avoid `PATH` shadowing. See
 [`docs/security.md`](../../docs/security.md) and
-[`docs/linux.md`](../../docs/linux.md) for the full notes.
+[`docs/linux.md`](../../docs/linux.md).
 
 Run the binding tests with:
 
