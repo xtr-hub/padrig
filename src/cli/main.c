@@ -77,8 +77,7 @@ static void usage(FILE *out) {
         PADRIG_VERSION);
 }
 
-/* Returns 0 on success, -1 when the requested delay cannot be represented
- * safely. Oversized delays are rejected instead of overflowing timespec math. */
+/* Returns 0 on success, -1 when target_s is outside timespec range. */
 static int sleep_until(const struct timespec *start, double target_s) {
     if (g_stop_signal) return 0;
     if (target_s <= 0.0) return 0;

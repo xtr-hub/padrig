@@ -1,11 +1,8 @@
 'use strict';
 
 /*
- * Thin Node wrapper around the padrig CLI. Arguments go straight into spawn as
- * an argv array (never a shell string), so paths and remap specs cannot be
- * reinterpreted by a shell. Keeping this file boring is deliberate: the CLI is
- * the reference implementation, and other test languages can use the same
- * exit codes and JSONL output without a native addon.
+ * Node wrapper for the padrig CLI. Arguments go straight to spawn as an argv
+ * array with shell disabled; protocol logic stays in the C tool.
  */
 
 const { spawn: spawnProcess, spawnSync } = require('node:child_process');

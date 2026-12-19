@@ -1,23 +1,8 @@
-"""Python interface to the ``padrig`` deterministic gamepad test lab.
+"""Python wrapper for the padrig CLI.
 
-The binding is intentionally dependency-free: it invokes the ``padrig`` CLI,
-locating it through ``PADRIG_BIN``, an explicit ``binary=`` argument, or ``PATH``.
-
-Example (pytest/unittest style)::
-
-    import padrig
-
-    padrig.validate("examples/press_a.jsonl")
-    result = padrig.play(
-        "examples/press_a.jsonl",
-        backend="jsonl",
-        remap="A=B,B=A",
-    )
-    assert '"buttons":8192' in result.stdout
-    padrig.expect(
-        "examples/gate_matrix.jsonl",
-        "tests/golden/gate_matrix.wire.jsonl",
-    )
+Find the executable via ``Padrig(binary=...)``, ``PADRIG_BIN``, or ``PATH``.
+The classes and helpers below mirror the CLI commands and raise
+``PadrigError`` on non-zero exit unless ``check=False``.
 """
 
 from __future__ import annotations
@@ -26,7 +11,7 @@ import os
 import shutil
 import subprocess
 from dataclasses import dataclass
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
+from typing import Any, List, Mapping, Optional, Sequence, Tuple, Union
 
 __all__ = [
     "CommandResult",
@@ -136,9 +121,7 @@ class Padrig:
     on non-zero exit unless ``check=False``.
     """
 
-    # The default construction is intentionally lazy: importing the bindings
-    # should work even before a padrig binary is on PATH, and PADRIG_BIN can be
-    # changed after import. A command that needs the binary resolves it then.
+    # Resolve lazily so setting PADRIG_BIN after import still works.
     def __init__(self, binary: Optional[PathLike] = None) -> None:
         self._binary: Optional[str] = _path_arg(binary) if binary is not None else None
 

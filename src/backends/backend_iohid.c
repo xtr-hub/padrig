@@ -132,8 +132,7 @@ static void iohid_ctx_free(iohid_ctx_t *ctx) {
             if (dispatch_semaphore_wait(ctx->cancelled,
                                         dispatch_time(DISPATCH_TIME_NOW,
                                                       (int64_t)(2 * NSEC_PER_SEC))) != 0) {
-                /* The cancel handler may still reference the semaphore and
-                 * queue. Leak this context rather than risk a late signal. */
+                /* Cancel handler may still use ctx; skip free. */
                 return;
             }
         }

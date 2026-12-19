@@ -332,7 +332,7 @@ static int json_get_string(const char *json, const char *key, char *out, size_t 
                     case 'r': ch = '\r'; break;
                     case 't': ch = '\t'; break;
                     default:
-                        /* Keep parsing simple: reject unknown or \u escapes. */
+                        /* Unknown or \u escapes return -1. */
                         out[0] = '\0';
                         return -1;
                 }
@@ -501,8 +501,7 @@ static void *ojd_keepalive_main(void *arg) {
         pthread_mutex_unlock(&ctx->lock);
         if (stop || fd < 0) break;
 
-        /* Drain RumbleCommand lines, with a cap so a noisy peer cannot block
-         * shutdown or starve KeepAlive. */
+        /* Drain up to 64 KiB of RumbleCommand lines per poll. */
         size_t drained = 0;
         while (drained < 64u * 1024u) {
             char scratch[512];

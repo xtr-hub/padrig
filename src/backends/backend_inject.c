@@ -1,8 +1,4 @@
-/* backend_inject.c: wire JSON lines to a UNIX domain stream socket.
- *
- * Intended for local scenario injection into a test harness or an injected
- * process listening on an AF_UNIX SOCK_STREAM socket. One JSON object per line,
- * identical bytes to the jsonl backend. Fails closed with an actionable error. */
+/* backend_inject.c: wire JSON lines to a UNIX domain stream socket. */
 #define _POSIX_C_SOURCE 200809L
 #if defined(__linux__) && !defined(_GNU_SOURCE)
 #define _GNU_SOURCE 1

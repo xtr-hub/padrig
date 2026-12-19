@@ -79,7 +79,7 @@ expect_rc 2 "$padrig" demo --backend null --repeat 2 --loop --quiet
 grep -q 'use either --repeat N or --loop' "$tmp/stderr" ||
     fail "demo repeat/loop conflict diagnostic"
 
-# Non-finite or non-positive speed values are rejected rather than producing NaN pacing.
+# Non-finite or non-positive speed values are rejected.
 expect_rc 2 "$padrig" play --scenario examples/press_a.jsonl --backend null --speed nan
 grep -q 'invalid --speed' "$tmp/stderr" || fail "nan speed diagnostic"
 expect_rc 2 "$padrig" play --scenario examples/press_a.jsonl --backend null --speed inf
@@ -87,7 +87,7 @@ grep -q 'invalid --speed' "$tmp/stderr" || fail "infinite speed diagnostic"
 expect_rc 2 "$padrig" demo --backend null --speed 0 --quiet
 grep -q 'invalid --speed' "$tmp/stderr" || fail "zero speed diagnostic"
 
-# --loop needs a positive-duration scenario so it cannot spin at t=0.
+# --loop needs a positive-duration scenario.
 printf '{"t":0,"op":"connect","index":0}\n{"t":0,"op":"neutral"}\n' >"$tmp/zero.jsonl"
 expect_rc 2 "$padrig" play --scenario "$tmp/zero.jsonl" --backend null --loop --quiet
 grep -q 'positive duration' "$tmp/stderr" || fail "zero-duration loop diagnostic"

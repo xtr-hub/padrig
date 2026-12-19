@@ -1,4 +1,4 @@
-/* embed_c.c — minimal C embedding: load, remap, and play a scenario. */
+/* embed_c.c: minimal C embedding: load, remap, and play a scenario. */
 #include "padrig/padrig.h"
 
 #include <stdio.h>

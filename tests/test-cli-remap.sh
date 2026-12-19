@@ -72,7 +72,7 @@ cmp -s "$tmp/direct.jsonl" "$tmp/via_file.jsonl" ||
 cmp -s "$tmp/dash.jsonl" "$tmp/remapped_stdout.jsonl" ||
     fail "--output - differs from default stdout output"
 
-# In-place remapping is safe: the scenario is fully loaded before output opens.
+# Scenario loads before output opens.
 cp examples/press_a.jsonl "$tmp/inplace.jsonl"
 "$padrig" remap --scenario "$tmp/inplace.jsonl" --remap 'A=B,B=A' \
     --output "$tmp/inplace.jsonl" --quiet
@@ -102,7 +102,7 @@ expect_rc 2 "$padrig" validate --scenario examples/press_a.jsonl \
     --remap-file "$tmp/empty.remap" --quiet
 grep -q 'empty remap specification' "$tmp/stderr" || fail "empty remap file diagnostic"
 
-# A failing remap run must not truncate an existing output file.
+# Failed remap leaves existing output intact.
 printf 'keep\n' >"$tmp/keep.jsonl"
 expect_rc 1 "$padrig" remap --scenario "$tmp/missing.jsonl" --remap 'A=B,B=A' \
     --output "$tmp/keep.jsonl" --quiet

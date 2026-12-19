@@ -290,7 +290,7 @@ static void test_event_format_json(void) {
     CHECK(padrig_event_format_json(&ev, buf, sizeof(buf)) > 0);
     CHECK(strcmp(buf, "{\"t\":0.8,\"op\":\"stick\",\"stick\":\"right\",\"x\":-1,\"y\":1}") == 0);
 
-    /* Invalid or unrepresentable events fail without claiming success. */
+    /* Invalid or unrepresentable events are rejected. */
     char tiny[8];
     CHECK(padrig_event_format_json(NULL, buf, sizeof(buf)) == -1);
     CHECK(padrig_event_format_json(&ev, NULL, sizeof(buf)) == -1);
