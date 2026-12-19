@@ -38,7 +38,7 @@ cc -std=c99 my_test.c $(pkg-config --cflags padrig) $(pkg-config --libs padrig) 
 ```
 
 `padrig.pc` lists the platform libraries the static archive needs (`-pthread`
-and `-lm`, plus `IOKit`/`CoreFoundation` on macOS). Include
+and `-lm`, plus IOKit and CoreFoundation on macOS). Include
 `<padrig/padrig.h>` for the umbrella header, or pick individual headers such as
 `<padrig/scenario.h>`, `<padrig/remap.h>`, and `<padrig/backend.h>`.
 

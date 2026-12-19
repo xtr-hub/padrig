@@ -74,8 +74,8 @@ must be configured for the ojd backend.
 
 The wrapper invokes the CLI with argv arrays. Pin `PADRIG_BIN` to an absolute
 path in CI to avoid `PATH` shadowing. See
-[`docs/security.md`](../../docs/security.md) and
-[`docs/linux.md`](../../docs/linux.md).
+[`docs/security.md`](https://github.com/xtr-hub/padrig/blob/main/docs/security.md) and
+[`docs/linux.md`](https://github.com/xtr-hub/padrig/blob/main/docs/linux.md).
 
 Run the binding tests with:
 

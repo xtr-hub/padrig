@@ -82,8 +82,8 @@ missing, while `spawn` emits an `'error'` event on the child.
 
 The child inherits the parent environment or the custom `options.env` you
 pass. Pin `PADRIG_BIN` to an absolute path in CI. See
-[`docs/security.md`](../../docs/security.md) and
-[`docs/linux.md`](../../docs/linux.md).
+[`docs/security.md`](https://github.com/xtr-hub/padrig/blob/main/docs/security.md) and
+[`docs/linux.md`](https://github.com/xtr-hub/padrig/blob/main/docs/linux.md).
 
 Run the tests with:
 

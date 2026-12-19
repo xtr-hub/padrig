@@ -3,6 +3,16 @@
   "version": "0.1.0",
   "description": "Node.js API for the padrig deterministic virtual gamepad test lab",
   "license": "MIT",
+  "author": "padrig contributors",
+  "homepage": "https://github.com/xtr-hub/padrig#readme",
+  "bugs": {
+    "url": "https://github.com/xtr-hub/padrig/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/xtr-hub/padrig.git",
+    "directory": "bindings/node"
+  },
   "main": "index.js",
   "types": "index.d.ts",
   "files": [
