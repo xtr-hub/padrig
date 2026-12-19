@@ -36,6 +36,9 @@ jobs:
   npm:
     if: github.event_name == 'push' || inputs.publish_npm
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
