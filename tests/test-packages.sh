@@ -17,7 +17,7 @@ expected_version=$("$ROOT/build/padrig" version)
 
 if command -v python3 >/dev/null 2>&1 && python3 -m pip --version >/dev/null 2>&1; then
     build_flags=""
-    if python3 -c 'import setuptools' >/dev/null 2>&1; then
+    if python3 -c 'import setuptools, wheel' >/dev/null 2>&1; then
         build_flags="--no-build-isolation"
     fi
     # shellcheck disable=SC2086
