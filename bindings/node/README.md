@@ -7,12 +7,15 @@ runner.
 
 ## Install
 
-Build the CLI first with `make`, then install the local package:
+Install the CLI first with `make` or `brew install xtr-hub/padrig/padrig`, then
+install this package:
 
 ```sh
-npm install ./bindings/node
+npm install padrig
 export PADRIG_BIN="$PWD/build/padrig"
 ```
+
+From this checkout, install with `npm install ./bindings/node` instead.
 
 The binding chooses its executable in this order: the `binary` option, then
 `PADRIG_BIN`, then the padrig executable on `PATH`. The package contains `index.js`,

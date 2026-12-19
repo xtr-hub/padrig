@@ -151,10 +151,10 @@ export PKG_CONFIG_PATH="$HOME/.local/lib/pkgconfig:$PKG_CONFIG_PATH"
 cc -std=c99 test.c $(pkg-config --cflags padrig) $(pkg-config --libs padrig) -o test
 
 # Python binding (build the CLI first, then point PADRIG_BIN at it or put it on PATH)
-pip install ./bindings/python
+pip install padrig
 
 # Node.js / TypeScript binding
-npm install ./bindings/node
+npm install padrig
 ```
 
 ```python

@@ -93,7 +93,7 @@ cleanup.
 The Python package invokes the CLI with argv lists.
 
 ```sh
-pip install ./bindings/python
+pip install padrig
 export PADRIG_BIN="$PWD/build/padrig"   # or put padrig on PATH
 ```
 
@@ -134,7 +134,7 @@ The Node package uses `child_process.spawn` / `spawnSync` and ships
 `index.d.ts` types.
 
 ```sh
-npm install ./bindings/node
+npm install padrig
 export PADRIG_BIN="$PWD/build/padrig"
 ```
 

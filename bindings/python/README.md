@@ -6,12 +6,15 @@ and Linux. The tests use `unittest`.
 
 ## Install
 
-Build the CLI first with `make`, then install this package:
+Install the CLI first with `make` or `brew install xtr-hub/padrig/padrig`, then
+install this package:
 
 ```sh
-pip install ./bindings/python
-export PADRIG_BIN="$PWD/build/padrig"
+pip install padrig
+export PADRIG_BIN="$PWD/build/padrig"   # or put padrig on PATH
 ```
+
+From this checkout, install with `pip install ./bindings/python` instead.
 
 The binding chooses its executable in this order: an explicit
 `padrig.Padrig(binary=...)`, then `PADRIG_BIN`, then the padrig executable on `PATH`. An
