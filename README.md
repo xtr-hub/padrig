@@ -28,6 +28,18 @@ gamepad for `GCController` apps and remote-play testing. See
 [docs/verification.md](docs/verification.md) for the layered verification
 process.
 
+## Install
+
+On macOS with Homebrew:
+
+```sh
+brew tap xtr-hub/padrig
+brew install padrig
+```
+
+Homebrew installs the CLI, static library, headers, and `padrig.pc`. For a
+manual build, you need a C99 compiler and `make` on macOS or Linux.
+
 ## Quick start
 
 You need a C99 compiler and `make` on macOS or Linux.

@@ -197,8 +197,9 @@ Pass `PADRIG_OJD_TOKEN` through the child's environment.
   executable is installed separately and found via `PADRIG_BIN` or `PATH`.
 - Node: `bindings/node` ships `index.js`, `index.d.ts`, `README.md`, and
   `package.json`.
-- Homebrew and distro packages: install the `make install` tree, and point
-  users at padrig and `pkg-config padrig`.
+- Homebrew: `brew tap xtr-hub/padrig` and `brew install padrig` install the
+  CLI, library, headers, and pkg-config file. Distro packages can install the
+  `make install` tree and point users at padrig and `pkg-config padrig`.
 - Publishing: the packages are standard PyPI sdist/wheel and npm tarballs.
 
 See also [security.md](security.md), [linux.md](linux.md), and the
