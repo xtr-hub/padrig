@@ -1,6 +1,7 @@
 /* main.c: padrig command-line interface (argument parsing, orchestration, timing). */
 #define _POSIX_C_SOURCE 200809L
 #include "padrig/padrig.h"
+#include "../backends/backend_ojd.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -898,6 +899,18 @@ static int cmd_doctor(void) {
         padrig_scenario_free(&sc);
     } else {
         printf("  examples        : (run from repository root to validate examples/)\n");
+    }
+    char ojd_detail[512];
+    (void)padrig_ojd_probe(ojd_detail, sizeof(ojd_detail));
+    printf("  ojd endpoint    : %s\n", ojd_detail);
+    const char *ojd_token = getenv("PADRIG_OJD_TOKEN");
+    const char *ojd_token_file = getenv("PADRIG_OJD_TOKEN_FILE");
+    if (ojd_token && *ojd_token) {
+        printf("  ojd token       : PADRIG_OJD_TOKEN is set\n");
+    } else if (ojd_token_file && *ojd_token_file) {
+        printf("  ojd token       : PADRIG_OJD_TOKEN_FILE=%s\n", ojd_token_file);
+    } else {
+        printf("  ojd token       : not configured (docs/backends.md)\n");
     }
     printf("doctor: basic checks passed\n");
     return 0;

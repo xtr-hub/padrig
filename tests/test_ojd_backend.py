@@ -5,7 +5,8 @@ No OpenJoystickDriver installation is needed: the test speaks the documented
 endpoint wire protocol over an AF_UNIX socket in a temporary directory. It
 checks the HMAC token proof, FeedRequest profile, Frame mapping (buttons and
 dpad), KeepAlive during a >2 s idle gap, clean disconnect, token-file
-permissions, and rejected-token diagnostics.
+permissions, rejected-token diagnostics, mid-feed Status failures, and
+doctor's tokenless endpoint probe.
 """
 import hashlib
 import hmac
@@ -25,12 +26,13 @@ TOKEN = "ojd_test_token"
 
 
 class FakeEndpoint(threading.Thread):
-    def __init__(self, sock_path, profile, reject=False, send_rumble=True):
+    def __init__(self, sock_path, profile, reject=False, send_rumble=True, fail_after=None):
         super().__init__(daemon=True)
         self.sock_path = sock_path
         self.profile = profile
         self.reject = reject
         self.send_rumble = send_rumble
+        self.fail_after = fail_after
         self.ready = threading.Event()
         self.error = None
         self.result = {"frames": [], "keepalives": 0, "feed_line_times": []}
@@ -101,6 +103,11 @@ class FakeEndpoint(threading.Thread):
                 self.result["feed_line_times"].append(now)
                 if obj.get("kind") == "Frame":
                     self.result["frames"].append(obj)
+                    if (self.fail_after is not None and
+                            len(self.result["frames"]) >= self.fail_after):
+                        send({"apiVersion": API, "kind": "Status", "status": "Failure",
+                              "code": "E1008", "message": "The feed was revoked."})
+                        return
                 elif obj.get("kind") == "KeepAlive":
                     self.result["keepalives"] += 1
                 else:
@@ -289,8 +296,81 @@ def main():
         check(TOKEN not in proc_perm.stdout and TOKEN not in proc_perm.stderr,
               "token file value leaked into output")
 
-        print("ojd backend test: fake endpoint handshake, frames, keepalive, token file "
-              "and errors passed")
+        # 5. A Status failure mid-feed stops playback with the server's code and message.
+        sock_fail = os.path.join(tmpdir, "ojd_fail.sock")
+        fail_endpoint = FakeEndpoint(sock_fail, "GameControllerCompatible", fail_after=2)
+        fail_endpoint.start()
+        check(fail_endpoint.ready.wait(5.0), "fake endpoint (status failure) did not start")
+        fail_scenario = os.path.join(tmpdir, "fail_scenario.jsonl")
+        with open(fail_scenario, "w", encoding="utf-8") as handle:
+            handle.write("\n".join([
+                '{"t":0.0,"op":"connect","index":0}',
+                '{"t":0.1,"op":"press","button":"A"}',
+                '{"t":0.5,"op":"release","button":"A"}',
+                '{"t":1.2,"op":"press","button":"B"}',
+                '{"t":1.4,"op":"disconnect","index":0}',
+            ]) + "\n")
+        env_fail = os.environ.copy()
+        env_fail["PADRIG_OJD_SOCKET"] = sock_fail
+        env_fail["PADRIG_OJD_TOKEN"] = TOKEN
+        env_fail["PADRIG_OJD_TOKEN_NAME"] = "padrig"
+        proc_fail = subprocess.run(
+            [padrig, "play", "--scenario", fail_scenario, "--backend", "ojd",
+             "--realtime", "--quiet"],
+            env=env_fail, capture_output=True, text=True, timeout=20)
+        fail_endpoint.join(timeout=5.0)
+        check(not fail_endpoint.is_alive(), "fake endpoint (status failure) did not finish")
+        check(fail_endpoint.error is None,
+              f"fake endpoint (status failure) error: {fail_endpoint.error}")
+        check(proc_fail.returncode != 0, "a revoked feed should fail playback")
+        check("E1008" in proc_fail.stderr and "The feed was revoked." in proc_fail.stderr,
+              f"missing Status failure diagnostic: {proc_fail.stderr!r}")
+        check(TOKEN not in proc_fail.stdout and TOKEN not in proc_fail.stderr,
+              "test token leaked into output")
+
+        # 6. doctor probes the endpoint without a token and without sending Hello.
+        sock_probe = os.path.join(tmpdir, "ojd_probe.sock")
+        probe_ready = threading.Event()
+        probe_result = {}
+
+        def probe_server():
+            srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                srv.bind(sock_probe)
+                srv.listen(1)
+                srv.settimeout(6.0)
+                probe_ready.set()
+                conn, _ = srv.accept()
+                conn.sendall((json.dumps({"apiVersion": API, "kind": "Challenge",
+                                          "nonce": NONCE}, separators=(",", ":")) + "\n")
+                             .encode("utf-8"))
+                conn.settimeout(6.0)
+                probe_result["client_bytes"] = conn.recv(4096)
+                conn.close()
+            except Exception as exc:
+                probe_result["error"] = repr(exc)
+            finally:
+                srv.close()
+
+        probe_thread = threading.Thread(target=probe_server, daemon=True)
+        probe_thread.start()
+        check(probe_ready.wait(5.0), "probe endpoint did not start")
+        env_probe = os.environ.copy()
+        env_probe.pop("PADRIG_OJD_TOKEN", None)
+        env_probe.pop("PADRIG_OJD_TOKEN_FILE", None)
+        env_probe["PADRIG_OJD_SOCKET"] = sock_probe
+        proc_probe = subprocess.run([padrig, "doctor"], env=env_probe,
+                                    capture_output=True, text=True, timeout=20)
+        probe_thread.join(timeout=5.0)
+        check("error" not in probe_result, f"probe endpoint error: {probe_result.get('error')}")
+        check(proc_probe.returncode == 0,
+              f"doctor failed rc={proc_probe.returncode}: {proc_probe.stderr}")
+        check("ready at" in proc_probe.stdout and sock_probe in proc_probe.stdout,
+              f"doctor did not report endpoint readiness: {proc_probe.stdout!r}")
+        check(probe_result.get("client_bytes") == b"", "probe must not send Hello")
+
+        print("ojd backend test: fake endpoint handshake, frames, keepalive, token file, "
+              "status failure and doctor probe passed")
         return 0
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
