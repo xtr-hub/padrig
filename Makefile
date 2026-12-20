@@ -77,6 +77,9 @@ TEST_BIN := $(BUILD_DIR)/test_padrig$(EXEEXT)
 # headers only. Delete partial targets on error so a failed compile cannot leave
 # a truncated .o that looks up to date.
 .DELETE_ON_ERROR:
+# The objs:Makefile rule below must not become the default goal; bare `make`
+# builds the CLI, library and pc file.
+.DEFAULT_GOAL := all
 $(LIB_OBJS) $(CLI_OBJS) $(TEST_OBJS): Makefile
 
 .PHONY: all lib test test-install test-packages clean install uninstall FORCE
