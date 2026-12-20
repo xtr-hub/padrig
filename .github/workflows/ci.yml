@@ -32,6 +32,8 @@ jobs:
       - name: Build and test
         run: |
           make clean && make
+          # Bare make must yield a runnable CLI (guards the default goal).
+          ./build/padrig version
           make test
           make test-install
           make test-packages
@@ -68,6 +70,8 @@ jobs:
           python3 --version
           python3 -m pip install --quiet --disable-pip-version-check build
           make clean && make
+          # Bare make must yield a runnable CLI (guards the default goal).
+          ./build/padrig version
           make test
           make test-install
           make test-packages
