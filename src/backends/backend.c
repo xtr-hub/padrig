@@ -16,10 +16,10 @@ static const padrig_backend_info_t kBackends[] = {
     {"jsonl",  "wire JSON lines to stdout or a file (jsonl[:path])",      "jsonl"},
     {"udp",    "wire JSON datagrams to host:port (udp:127.0.0.1:9876)",   "udp:127.0.0.1:9876"},
     {"inject", "wire JSON lines to a UNIX stream socket (inject:/path)",  "inject:/tmp/padrig.sock"},
-#if defined(__APPLE__)
-    {"ojd",    "macOS virtual gamepad via OpenJoystickDriver endpoint",   "ojd:game-controller-compatible"},
+#ifndef _WIN32
+    {"ojd",    "virtual gamepad via an OpenJoystickDriver endpoint",      "ojd:game-controller-compatible"},
 #else
-    {"ojd",    "macOS virtual gamepad (macOS only; unavailable here)",    "ojd:game-controller-compatible"},
+    {"ojd",    "virtual gamepad via OpenJoystickDriver (macOS/Linux only; unavailable here)", "ojd:game-controller-compatible"},
 #endif
 #ifdef _WIN32
     {"vigem",  "virtual Xbox 360 pad via the ViGEmBus driver",            "vigem"},

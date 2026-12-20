@@ -164,16 +164,17 @@ static void sha256_final(sha256_state_t *state, uint8_t out[32]) {
     }
 }
 
+static void wipe_bytes(void *ptr, size_t len) {
+    volatile uint8_t *p = (volatile uint8_t *)ptr;
+    while (len-- > 0) *p++ = 0;
+}
+
 void padrig_ojd_sha256(const uint8_t *data, size_t len, uint8_t out[32]) {
     sha256_state_t state;
     sha256_init(&state);
     if (len > 0) sha256_update(&state, data, len);
     sha256_final(&state, out);
-}
-
-static void wipe_bytes(void *ptr, size_t len) {
-    volatile uint8_t *p = (volatile uint8_t *)ptr;
-    while (len-- > 0) *p++ = 0;
+    wipe_bytes(&state, sizeof(state)); /* the raw token passes through state.buf */
 }
 
 void padrig_ojd_hmac_sha256_hex(const uint8_t *key, size_t key_len, const uint8_t *msg,
@@ -472,6 +473,11 @@ static int ojd_read_token_file(const char *path, uint8_t key[32], char *err, siz
             char extra = 0;
             ssize_t r = read(fd, &extra, 1);
             if (r < 0 && errno == EINTR) continue;
+            if (r < 0) {
+                set_err(err, errcap, "ojd: cannot read PADRIG_OJD_TOKEN_FILE \"%s\": %s", path,
+                        strerror(errno));
+                goto done;
+            }
             if (r > 0) {
                 set_err(err, errcap, "ojd: PADRIG_OJD_TOKEN_FILE \"%s\" is too large", path);
                 goto done;
@@ -580,6 +586,8 @@ static int ojd_read_line(int fd, char *out, size_t cap, int timeout_ms) {
     }
 }
 
+static int ojd_drain_host_lines(ojd_ctx_t *ctx, int fd);
+
 static void ojd_close_session(ojd_ctx_t *ctx) {
     int fd = -1;
     pthread_mutex_lock(&ctx->lock);
@@ -594,17 +602,12 @@ static void ojd_close_session(ojd_ctx_t *ctx) {
     ctx->fd = -1;
     pthread_mutex_unlock(&ctx->lock);
     if (fd >= 0) {
-        /* Consume pending host lines so the peer sees a clean close, not a reset. */
-        size_t drained = 0;
-        while (drained < 64u * 1024u) {
-            char scratch[512];
-            ssize_t r = recv(fd, scratch, sizeof(scratch), MSG_DONTWAIT);
-            if (r > 0) {
-                drained += (size_t)r;
-                continue;
-            }
-            break;
-        }
+        /* Parse the trailing bytes rather than discard them: a revocation that
+         * landed after the keepalive's last tick still ends the feed. The thread
+         * is joined, so this drain has no racing writer. Bounded like the rest. */
+        pthread_mutex_lock(&ctx->lock);
+        for (int rounds = 0; rounds < 16 && ojd_drain_host_lines(ctx, fd) == -1; ++rounds) {}
+        pthread_mutex_unlock(&ctx->lock);
         close(fd);
     }
 }
@@ -638,7 +641,9 @@ static int ojd_drain_host_lines(ojd_ctx_t *ctx, int fd) {
                     if (ojd_line_is_failure(ctx->drain_line)) {
                         char note[256];
                         status_summary(ctx->drain_line, note, sizeof(note));
-                        if (!ctx->stop && ctx->thread_failed == 0) {
+                        /* A revocation is the host ending the feed; record it even
+                         * while stopping so the final drain cannot drop it. */
+                        if (ctx->thread_failed == 0) {
                             ctx->thread_failed = ECONNRESET;
                             snprintf(ctx->fail_note, sizeof(ctx->fail_note), "%s", note);
                         }
@@ -1190,7 +1195,7 @@ padrig_backend_t *padrig_backend_ojd_open(const char *profile_arg, char *err, si
 
 int padrig_ojd_probe(char *detail, size_t detailcap) {
     if (detail && detailcap)
-        snprintf(detail, detailcap, "ojd is only available on macOS (OpenJoystickDriver)");
+        snprintf(detail, detailcap, "ojd is only available on macOS/Linux (OpenJoystickDriver)");
     return -1;
 }
 
@@ -1198,7 +1203,7 @@ padrig_backend_t *padrig_backend_ojd_open(const char *profile_arg, char *err, si
     (void)profile_arg;
     if (err && errcap)
         snprintf(err, errcap,
-                 "ojd backend is only available on macOS; on Windows use --backend vigem");
+                 "ojd backend is only available on macOS/Linux; on Windows use --backend vigem");
     return NULL;
 }
 
