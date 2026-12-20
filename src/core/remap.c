@@ -5,6 +5,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "padrig_str.h"
+
 #define PADRIG_REMAP_NAME_MAX 48
 
 static void set_error(char *err, size_t errcap, const char *fmt, ...) {
@@ -144,11 +146,15 @@ bool padrig_remap_parse(padrig_remap_t *remap, const char *spec, char *err, size
         padrig_remap_kind_t src_kind, dst_kind;
         int src_id = 0, dst_id = 0;
         if (!resolve_control(src_name, &src_kind, &src_id)) {
-            set_error(err, errcap, "unknown source control \"%s\"", src_name);
+            char safe[PADRIG_REMAP_NAME_MAX * 4 + 1];
+            padrig_escape(src_name, safe, sizeof(safe));
+            set_error(err, errcap, "unknown source control \"%s\"", safe);
             return false;
         }
         if (!resolve_control(dst_name, &dst_kind, &dst_id)) {
-            set_error(err, errcap, "unknown destination control \"%s\"", dst_name);
+            char safe[PADRIG_REMAP_NAME_MAX * 4 + 1];
+            padrig_escape(dst_name, safe, sizeof(safe));
+            set_error(err, errcap, "unknown destination control \"%s\"", safe);
             return false;
         }
         if (src_kind != dst_kind) {
