@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """timeline_replay.py - replay/export a padrig JSONL scenario as a synthetic input timeline.
 
-Zero third-party dependencies (Python 3 standard library only). Works on Linux and
-macOS. Reads the same scenario format described in docs/scenario-format.md, checks
+Zero third-party dependencies (Python 3 standard library only). Works on Linux,
+macOS, and Windows. Reads the same scenario format described in docs/scenario-format.md, checks
 timestamps and fields, flattens state-setting ops into explicit events, and writes
 one flat JSON object per line with millisecond timestamps (`at_ms`).
 

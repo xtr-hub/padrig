@@ -18,7 +18,7 @@ jobs:
           python-version: '3.12'
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
       - name: Install Python packaging tools
         run: python3 -m pip install --quiet --disable-pip-version-check setuptools wheel
       - name: Build and test
@@ -52,10 +52,11 @@ jobs:
             mingw-w64-x86_64-python-wheel
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
       - name: Build and test
         run: |
           export CC=gcc
+          python3 --version
           make clean && make
           make test
           make test-install
