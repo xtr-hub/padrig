@@ -190,7 +190,10 @@ static long padrig_getline(char **line, size_t *cap, FILE *fp) {
 #endif
 
 static char *read_remap_file(const char *path, char *err, size_t errcap) {
-    FILE *fp = padrig_fopen(path, "r");
+    /* Binary so a stray 0x1A is content the parser rejects, not a Windows text-mode
+     * EOF that silently truncates the mapping (mirrors scenario.c). The isspace
+     * trim below still strips a trailing CR, so CRLF files parse unchanged. */
+    FILE *fp = padrig_fopen(path, "rb");
     if (!fp) {
         snprintf(err, errcap, "cannot open %s: %s", path, strerror(errno));
         return NULL;
