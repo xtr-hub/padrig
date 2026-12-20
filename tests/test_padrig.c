@@ -571,6 +571,21 @@ static void test_scenario_errors(void) {
     CHECK(strstr(err, "finite") != NULL);
     unlink(path);
 
+    /* Trigger values round half away from zero (exact decimal midpoints). */
+    CHECK(make_temp_with("{\"t\":0,\"op\":\"trigger\",\"axis\":\"LT\",\"value\":0.5}\n",
+                         path, sizeof(path)) == 0);
+    CHECK(padrig_scenario_load(path, &sc, err, sizeof(err)));
+    CHECK(sc.count == 1 && sc.events[0].trigger == 1);
+    padrig_scenario_free(&sc);
+    unlink(path);
+
+    CHECK(make_temp_with("{\"t\":0,\"op\":\"trigger\",\"axis\":\"RT\",\"value\":254.5}\n",
+                         path, sizeof(path)) == 0);
+    CHECK(padrig_scenario_load(path, &sc, err, sizeof(err)));
+    CHECK(sc.count == 1 && sc.events[0].trigger == 255);
+    padrig_scenario_free(&sc);
+    unlink(path);
+
     CHECK(make_temp_with("{\"t\":0,\"op\":\"stick\",\"stick\":\"left\",\"x\":Infinity,\"y\":0}\n",
                          path, sizeof(path)) == 0);
     CHECK(!padrig_scenario_load(path, &sc, err, sizeof(err)));
