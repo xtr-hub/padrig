@@ -34,6 +34,11 @@ typedef struct {
 static volatile sig_atomic_t g_stop_signal = 0;
 
 static void on_stop_signal(int sig) {
+#ifdef _WIN32
+    /* The CRT resets the disposition to SIG_DFL around delivery; re-arm so a
+     * second Ctrl-C during cleanup still exits 130 instead of hard-killing. */
+    signal(sig, on_stop_signal);
+#endif
     g_stop_signal = sig;
 }
 
@@ -117,11 +122,12 @@ static int sleep_until(int64_t start_ns, double target_s) {
         if (now_ns >= target_ns) break;
         int64_t diff = target_ns - now_ns;
 #ifdef _WIN32
-        /* Chunked Sleep keeps Ctrl-C responsive even without timeBeginPeriod. */
-        DWORD ms = (DWORD)(diff / 1000000LL);
+        /* Chunked Sleep keeps Ctrl-C responsive even without timeBeginPeriod.
+         * Clamp in 64-bit first so a huge gap cannot wrap the DWORD cast. */
+        int64_t ms = diff / 1000000LL;
         if (ms > 50) ms = 50;
-        if (ms == 0) ms = 1;
-        Sleep(ms);
+        if (ms < 1) ms = 1;
+        Sleep((DWORD)ms);
 #else
         struct timespec req;
         req.tv_sec = (time_t)(diff / 1000000000LL);
@@ -329,7 +335,7 @@ static int run_playback(padrig_backend_t *backend, const char *backend_spec,
     padrig_device_init(&dev, 0);
     int64_t start_ns = monotonic_ns();
 #ifdef _WIN32
-    timeBeginPeriod(1);
+    if (opts->realtime) timeBeginPeriod(1);
 #endif
 
     double duration = scenario_has_duration(sc) ? sc->events[sc->count - 1].time_s : 0.0;
@@ -430,7 +436,7 @@ static int run_playback(padrig_backend_t *backend, const char *backend_spec,
     padrig_backend_close(backend);
     int stop_sig = (int)g_stop_signal;
 #ifdef _WIN32
-    timeEndPeriod(1);
+    if (opts->realtime) timeEndPeriod(1);
 #endif
     if (saved_int) signal(SIGINT, old_int);
     if (saved_term) signal(SIGTERM, old_term);
@@ -972,6 +978,8 @@ static int cmd_doctor(void) {
     char vigem_detail[512];
     (void)padrig_vigem_probe(vigem_detail, sizeof(vigem_detail));
     printf("  vigem bus       : %s\n", vigem_detail);
+#else
+    printf("  vigem bus       : only available on Windows (ViGEmBus)\n");
 #endif
     printf("doctor: basic checks passed\n");
     return 0;
