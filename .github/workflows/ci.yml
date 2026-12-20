@@ -4,8 +4,16 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-test:
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -20,7 +28,7 @@ jobs:
         with:
           node-version: '22'
       - name: Install Python packaging tools
-        run: python3 -m pip install --quiet --disable-pip-version-check setuptools wheel
+        run: python3 -m pip install --quiet --disable-pip-version-check setuptools wheel build
       - name: Build and test
         run: |
           make clean && make
@@ -31,6 +39,7 @@ jobs:
         run: ./scripts/check-examples.sh
 
   build-test-windows:
+    timeout-minutes: 15
     runs-on: windows-latest
     defaults:
       run:
@@ -57,6 +66,7 @@ jobs:
         run: |
           export CC=gcc
           python3 --version
+          python3 -m pip install --quiet --disable-pip-version-check build
           make clean && make
           make test
           make test-install

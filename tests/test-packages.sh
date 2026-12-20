@@ -27,9 +27,20 @@ if command -v python3 >/dev/null 2>&1 && python3 -m pip --version >/dev/null 2>&
     if python3 -c 'import setuptools, wheel' >/dev/null 2>&1; then
         build_flags="--no-build-isolation"
     fi
-    # shellcheck disable=SC2086
-    python3 -m pip install --quiet --disable-pip-version-check --no-deps \
-        $build_flags --target "$tmp/py" ./bindings/python
+    if python3 -c 'import build' >/dev/null 2>&1; then
+        # Mirror publish.yml: build sdist+wheel, then install the sdist so a
+        # MANIFEST gap that breaks the published artifact fails here first.
+        python3 -m build --outdir "$tmp/dist" ./bindings/python >/dev/null
+        sdist=$(ls "$tmp/dist"/*.tar.gz 2>/dev/null | head -n 1)
+        [ -n "$sdist" ] || fail "python -m build produced no sdist"
+        # shellcheck disable=SC2086
+        python3 -m pip install --quiet --disable-pip-version-check --no-deps \
+            $build_flags --target "$tmp/py" "$sdist"
+    else
+        # shellcheck disable=SC2086
+        python3 -m pip install --quiet --disable-pip-version-check --no-deps \
+            $build_flags --target "$tmp/py" ./bindings/python
+    fi
     PYTHONPATH="$tmp/py" PADRIG_BIN="$ROOT/build/padrig" \
         EXPECTED_VERSION="$expected_version" python3 - <<'PY'
 import os
