@@ -389,9 +389,11 @@ bool padrig_scenario_load(const char *path, padrig_scenario_t *out, char *err, s
         return false;
     }
 
-    /* +3 leaves room for a UTF-8 BOM on top of the content cap, so a BOM file
-     * gets the same line budget as one without. */
-    char line[PADRIG_LINE_MAX + 3];
+    /* +4 leaves room for a UTF-8 BOM and a CRLF ending on top of the content cap,
+     * so a BOM+CRLF file gets the same line budget as one without. With only +3
+     * the final LF of a max-content BOM+CRLF line fell outside the read cap, the
+     * CRLF normalize below could not fire, and the stray CR counted as content. */
+    char line[PADRIG_LINE_MAX + 4];
     int lineno = 0;
     double last_time = -1.0;
     for (;;) {
