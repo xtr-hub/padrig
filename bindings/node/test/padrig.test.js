@@ -252,3 +252,25 @@ test('bad cwd is not a missing binary', () => {
     (err) => err.code === 'ENOENT' && !(err instanceof padrig.PadrigNotFoundError),
   );
 });
+
+test('non-positive timeout and maxBuffer are rejected', async () => {
+  for (const bad of [0, -5]) {
+    assert.throws(() => padrig.run(['version'], { timeout: bad }), RangeError);
+    await assert.rejects(padrig.runAsync(['version'], { timeout: bad }), RangeError);
+    assert.throws(() => padrig.run(['version'], { maxBuffer: bad }), RangeError);
+    await assert.rejects(padrig.runAsync(['version'], { maxBuffer: bad }), RangeError);
+  }
+});
+
+test('high-level helpers reject non-string scenario and option values', () => {
+  assert.throws(() => padrig.validate({}), TypeError);
+  assert.throws(() => padrig.validate(null), TypeError);
+  assert.throws(() => padrig.validate(undefined), TypeError);
+  assert.throws(() => padrig.play(scenario, { speed: {} }), TypeError);
+  assert.throws(() => padrig.expect(scenario, {}), TypeError);
+});
+
+test('run coerces number, boolean and bigint arguments', () => {
+  const r = padrig.run(['version', 2, true, 10n], { check: false });
+  assert.deepEqual(r.args, ['version', '2', 'true', '10']);
+});

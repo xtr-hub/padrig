@@ -1,16 +1,21 @@
 import type { ChildProcess, StdioOptions } from 'node:child_process';
 
+/** Argument values accepted by run/runAsync/spawn; coerced to strings. */
+export type Arg = string | number | boolean | bigint;
+
 export interface RunOptions {
   /** Path to the padrig executable; defaults to PADRIG_BIN or padrig on PATH. */
   binary?: string;
   cwd?: string;
   env?: Record<string, string | undefined>;
-  /** Milliseconds before the CLI is terminated (SIGTERM, then SIGKILL after a
-   *  short grace). On expiry a PadrigTimeoutError is thrown regardless of check.
-   *  The Python wrapper expresses this timeout in seconds. */
+  /** Positive milliseconds before the CLI is terminated; a PadrigTimeoutError is
+   *  thrown on expiry regardless of check. runAsync sends SIGTERM then SIGKILL
+   *  after a short grace; the sync run() kills immediately (SIGKILL) because
+   *  spawnSync cannot escalate on a timer. The Python wrapper uses seconds.
+   *  Values <= 0 are rejected. */
   timeout?: number;
-  /** Maximum bytes of stdout+stderr to capture (default 128 MiB). Exceeding it
-   *  throws a PadrigError with code 'ENOBUFS'. */
+  /** Positive byte cap on stdout+stderr (default 128 MiB). Exceeding it throws a
+   *  PadrigError with code 'ENOBUFS'. Values <= 0 are rejected. */
   maxBuffer?: number;
   /** Throw PadrigError on non-zero exit (default true). */
   check?: boolean;
@@ -26,7 +31,7 @@ export interface SpawnOptions {
 export interface CommandResult {
   args: string[];
   status: number | null;
-  signal?: string | null;
+  signal: string | null;
   stdout: string;
   stderr: string;
 }
@@ -77,6 +82,8 @@ export declare class PadrigError extends Error {
   readonly stdout: string;
   readonly stderr: string;
   readonly result: CommandResult;
+  /** Set to 'ENOBUFS' when output exceeds maxBuffer. */
+  readonly code?: string;
 }
 
 export declare class PadrigTimeoutError extends PadrigError {
@@ -85,10 +92,10 @@ export declare class PadrigTimeoutError extends PadrigError {
   readonly timeout: number;
 }
 
-export declare function run(args: string[], options?: RunOptions): CommandResult;
-export declare function runAsync(args: string[], options?: RunOptions): Promise<CommandResult>;
+export declare function run(args: Arg[], options?: RunOptions): CommandResult;
+export declare function runAsync(args: Arg[], options?: RunOptions): Promise<CommandResult>;
 /** Start `padrig` without waiting; attach an 'error' listener for spawn failures. */
-export declare function spawn(args: string[], options?: SpawnOptions): ChildProcess;
+export declare function spawn(args: Arg[], options?: SpawnOptions): ChildProcess;
 export declare function version(options?: RunOptions): string;
 export declare function versionAsync(options?: RunOptions): Promise<string>;
 export declare function validate(scenario: string, options?: ValidateOptions): CommandResult;

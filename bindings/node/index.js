@@ -74,6 +74,17 @@ function checkCwd(cwd) {
   }
 }
 
+function checkOptions(options) {
+  // A computed timeout that lands on 0 must not silently disable the bound
+  // (spawnSync treats 0 as "no timeout"); require a positive value instead.
+  if (options.timeout != null && !(options.timeout > 0)) {
+    throw new RangeError('timeout must be a positive number of milliseconds');
+  }
+  if (options.maxBuffer != null && !(options.maxBuffer > 0)) {
+    throw new RangeError('maxBuffer must be a positive byte count');
+  }
+}
+
 function maxBufferError(argv, result, maxBuffer) {
   const err = new PadrigError(argv, result);
   err.code = 'ENOBUFS';
@@ -89,43 +100,43 @@ function resolveBinary(binary) {
 
 function appendRemap(args, options) {
   if (options.remap !== undefined && options.remap !== null) {
-    args.push('--remap', String(options.remap));
+    args.push('--remap', options.remap);
   }
   if (options.remapFile !== undefined && options.remapFile !== null) {
-    args.push('--remap-file', String(options.remapFile));
+    args.push('--remap-file', options.remapFile);
   }
 }
 
 function appendTiming(args, options) {
   if (options.realtime) args.push('--realtime');
   if (options.speed !== undefined && options.speed !== null) {
-    args.push('--speed', String(options.speed));
+    args.push('--speed', options.speed);
   }
   if (options.repeat !== undefined && options.repeat !== null) {
-    args.push('--repeat', String(options.repeat));
+    args.push('--repeat', options.repeat);
   }
   if (options.loop) args.push('--loop');
 }
 
 function validateArgs(scenario, options = {}) {
-  const args = ['validate', '--scenario', String(scenario)];
+  const args = ['validate', '--scenario', scenario];
   appendRemap(args, options);
   if (options.quiet !== false) args.push('--quiet');
   return args;
 }
 
 function remapArgs(scenario, options = {}) {
-  const args = ['remap', '--scenario', String(scenario)];
+  const args = ['remap', '--scenario', scenario];
   appendRemap(args, options);
   if (options.output !== undefined && options.output !== null) {
-    args.push('--output', String(options.output));
+    args.push('--output', options.output);
   }
   if (options.quiet !== false) args.push('--quiet');
   return args;
 }
 
 function expectArgs(scenario, expected, options = {}) {
-  const args = ['expect', '--scenario', String(scenario), '--expected', String(expected)];
+  const args = ['expect', '--scenario', scenario, '--expected', expected];
   if (options.update) args.push('--update');
   appendRemap(args, options);
   if (options.quiet !== false) args.push('--quiet');
@@ -133,9 +144,9 @@ function expectArgs(scenario, expected, options = {}) {
 }
 
 function playArgs(scenario, options = {}) {
-  const args = ['play', '--scenario', String(scenario)];
+  const args = ['play', '--scenario', scenario];
   if (options.backend !== undefined && options.backend !== null) {
-    args.push('--backend', String(options.backend));
+    args.push('--backend', options.backend);
   }
   appendRemap(args, options);
   appendTiming(args, options);
@@ -146,7 +157,7 @@ function playArgs(scenario, options = {}) {
 function demoArgs(options = {}) {
   const args = ['demo'];
   if (options.backend !== undefined && options.backend !== null) {
-    args.push('--backend', String(options.backend));
+    args.push('--backend', options.backend);
   }
   appendRemap(args, options);
   appendTiming(args, options);
@@ -158,15 +169,18 @@ function run(args, options = {}) {
   const binary = resolveBinary(options.binary);
   const argv = toArgv(args);
   checkCwd(options.cwd);
+  checkOptions(options);
   const maxBuffer = options.maxBuffer ?? DEFAULT_MAX_BUFFER;
   // spawnSync's default buffer is too small for a long replay; allow callers
   // to raise or lower this, but keep a generous default for JSONL traces.
+  // spawnSync cannot escalate a kill on a timer, so use SIGKILL to guarantee
+  // the call returns; runAsync/Python do SIGTERM -> grace -> SIGKILL instead.
   const res = spawnSync(binary, argv, {
     cwd: options.cwd,
     env: options.env,
     encoding: 'utf8',
     timeout: options.timeout,
-    killSignal: 'SIGTERM',
+    killSignal: 'SIGKILL',
     maxBuffer,
     shell: false,
   });
@@ -195,10 +209,8 @@ function run(args, options = {}) {
     stdout: res.stdout || '',
     stderr: res.stderr || '',
   };
-  // A timeout kills with SIGTERM, leaving status null and a signal set.
-  if (options.timeout != null && res.status == null && res.signal) {
-    throw new PadrigTimeoutError(argv, result, options.timeout);
-  }
+  // Timeout is classified by spawnSync's ETIMEDOUT error above; a signal death
+  // without that error is an external kill, not a timeout (matches runAsync).
   if (result.status !== 0 && options.check !== false) {
     throw new PadrigError(argv, result);
   }
@@ -215,6 +227,7 @@ function runAsync(args, options = {}) {
       reject(err);
       return;
     }
+    checkOptions(options);
     const maxBuffer = options.maxBuffer ?? DEFAULT_MAX_BUFFER;
     let child;
     try {
@@ -232,13 +245,14 @@ function runAsync(args, options = {}) {
       }
       return;
     }
-    let stdout = '';
-    let stderr = '';
+    const outChunks = [];
+    const errChunks = [];
     let bytes = 0;
     let timer = null;
     let graceTimer = null;
     let timedOut = false;
     let overflow = false;
+    let killing = false;
     let settled = false;
     const finish = (err, value) => {
       if (settled) return;
@@ -249,7 +263,11 @@ function runAsync(args, options = {}) {
       else resolve(value);
     };
     // SIGTERM lets the CLI close its backend cleanly; escalate after a grace.
+    // Idempotent: overflow and timeout may both want to kill, but only the
+    // first cause should arm the grace timer.
     const killGracefully = () => {
+      if (killing) return;
+      killing = true;
       child.kill('SIGTERM');
       graceTimer = setTimeout(() => {
         try {
@@ -260,20 +278,18 @@ function runAsync(args, options = {}) {
       }, TIMEOUT_GRACE_MS);
     };
     const onData = (which) => (chunk) => {
-      if (which === 'out') stdout += chunk;
-      else stderr += chunk;
-      bytes += Buffer.byteLength(chunk);
+      (which === 'out' ? outChunks : errChunks).push(chunk);
+      bytes += chunk.length; // raw bytes, before UTF-8 decode (matches spawnSync)
       if (bytes > maxBuffer && !overflow && !timedOut) {
         overflow = true;
         killGracefully();
       }
     };
-    child.stdout.setEncoding('utf8');
-    child.stderr.setEncoding('utf8');
     child.stdout.on('data', onData('out'));
     child.stderr.on('data', onData('err'));
     if (options.timeout != null) {
       timer = setTimeout(() => {
+        if (overflow) return; // overflow already caused the kill; keep ENOBUFS
         timedOut = true;
         killGracefully();
       }, options.timeout);
@@ -290,8 +306,8 @@ function runAsync(args, options = {}) {
         args: argv,
         status: code,
         signal: signal || null,
-        stdout,
-        stderr,
+        stdout: Buffer.concat(outChunks).toString('utf8'),
+        stderr: Buffer.concat(errChunks).toString('utf8'),
       };
       if (timedOut) {
         finish(new PadrigTimeoutError(argv, result, options.timeout));
