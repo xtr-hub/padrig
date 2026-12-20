@@ -172,7 +172,8 @@ directly to the endpoint.
   diagnostics, token-file permissions, mid-feed `Status` failures, doctor's
   endpoint probe, and token non-leakage.
 - On Linux the library and tests need C99 and pthreads; macOS also links IOKit
-  and CoreFoundation for the iohid backend.
+  and CoreFoundation for the iohid backend. macOS 10.12 (Sierra) or newer is
+  required: playback pacing and ojd use `clock_gettime`, added in 10.12.
 
 ## vigem: virtual Xbox 360 pad on Windows
 
