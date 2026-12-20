@@ -11,22 +11,15 @@ UNAME_S := $(shell uname -s)
 
 CPPFLAGS += -Iinclude -DPADRIG_VERSION='"$(VERSION)"'
 CFLAGS ?= -O2
-CFLAGS += -std=c99 -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion -pthread -fPIC
+CFLAGS += -std=c99 -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion -fPIC
 LDLIBS ?=
-LDLIBS += -pthread -lm
-
-ifeq ($(UNAME_S),Darwin)
-  CFLAGS += -DPADRIG_WITH_IOHID=1 -fblocks
-  LDLIBS += -framework IOKit -framework CoreFoundation
-  PKG_LIBS := -pthread -lm -framework IOKit -framework CoreFoundation
-else
-  PKG_LIBS := -pthread -lm
-endif
+LDLIBS += -lm
 
 BUILD_DIR := build
 OBJ_DIR := $(BUILD_DIR)/obj
 STATIC_LIB := $(BUILD_DIR)/libpadrig.a
 PC_FILE := $(BUILD_DIR)/padrig.pc
+EXEEXT :=
 
 LIB_SRCS := \
 	src/core/gamepad.c \
@@ -44,17 +37,44 @@ LIB_SRCS := \
 CLI_SRCS := src/cli/main.c
 TEST_SRCS := tests/test_padrig.c
 
+# MinGW toolchains report MINGW64_NT; Git's MSYS environment reports MSYS_NT.
+ifneq (,$(or $(findstring MINGW,$(UNAME_S)),$(findstring MSYS,$(UNAME_S))))
+  # MinGW: Winsock for udp/inject, winmm for playback pacing, SetupAPI for vigem.
+  LDLIBS += -lws2_32 -lwinmm -lsetupapi
+  PKG_LIBS := -lws2_32 -lwinmm -lsetupapi -lm
+  LIB_SRCS += src/backends/backend_vigem.c
+  # MinGW ld appends .exe to extensionless outputs; name it so make sees the file.
+  EXEEXT := .exe
+  # Native Python/Node need Windows paths; MSYS only converts argv, not env.
+  PADRIG_BIN_ABS := $(shell cygpath -m "$(CURDIR)")/$(BUILD_DIR)/padrig$(EXEEXT)
+  OJD_PY_TEST :=
+else
+  CFLAGS += -pthread
+  LDLIBS += -pthread
+  PADRIG_BIN_ABS := $(CURDIR)/$(BUILD_DIR)/padrig
+  OJD_PY_TEST := tests/test_ojd_backend.py
+  ifeq ($(UNAME_S),Darwin)
+    CFLAGS += -DPADRIG_WITH_IOHID=1 -fblocks
+    LDLIBS += -framework IOKit -framework CoreFoundation
+    PKG_LIBS := -pthread -lm -framework IOKit -framework CoreFoundation
+  else
+    PKG_LIBS := -pthread -lm
+  endif
+endif
+
 LIB_OBJS := $(patsubst src/%.c,$(OBJ_DIR)/%.o,$(LIB_SRCS))
 CLI_OBJS := $(patsubst src/%.c,$(OBJ_DIR)/%.o,$(CLI_SRCS))
 TEST_OBJS := $(patsubst tests/%.c,$(OBJ_DIR)/tests/%.o,$(TEST_SRCS))
+CLI_BIN := $(BUILD_DIR)/padrig$(EXEEXT)
+TEST_BIN := $(BUILD_DIR)/test_padrig$(EXEEXT)
 
 .PHONY: all lib test test-install test-packages clean install uninstall FORCE
 
-all: $(BUILD_DIR)/padrig $(STATIC_LIB) $(PC_FILE)
+all: $(CLI_BIN) $(STATIC_LIB) $(PC_FILE)
 
 lib: $(STATIC_LIB) $(PC_FILE)
 
-$(BUILD_DIR)/padrig: $(CLI_OBJS) $(STATIC_LIB)
+$(CLI_BIN): $(CLI_OBJS) $(STATIC_LIB)
 	@mkdir -p $(dir $@)
 	$(CC) $(LDFLAGS) -o $@ $(CLI_OBJS) $(STATIC_LIB) $(LDLIBS)
 
@@ -64,7 +84,7 @@ $(STATIC_LIB): $(LIB_OBJS)
 	rm -f $@
 	$(AR) rcs $@ $(LIB_OBJS)
 
-$(BUILD_DIR)/test_padrig: $(TEST_OBJS) $(STATIC_LIB)
+$(TEST_BIN): $(TEST_OBJS) $(STATIC_LIB)
 	@mkdir -p $(dir $@)
 	$(CC) $(LDFLAGS) -o $@ $(TEST_OBJS) $(STATIC_LIB) $(LDLIBS)
 
@@ -84,30 +104,30 @@ $(OBJ_DIR)/tests/%.o: tests/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c -o $@ $<
 
-test: $(BUILD_DIR)/padrig $(BUILD_DIR)/test_padrig
-	./$(BUILD_DIR)/test_padrig
-	./$(BUILD_DIR)/padrig validate --scenario examples/press_a.jsonl
-	./$(BUILD_DIR)/padrig play --scenario examples/press_a.jsonl --backend dump --quiet
-	./$(BUILD_DIR)/padrig validate --scenario examples/press_a.jsonl --remap 'A=B,B=A,LT=RT,RT=LT' --quiet
-	./$(BUILD_DIR)/padrig validate --scenario examples/press_a.jsonl --remap-file examples/switch_layout.remap --quiet
-	./$(BUILD_DIR)/padrig play --scenario examples/press_a.jsonl --backend jsonl --remap 'A=B,B=A' --quiet | grep -q '"buttons":8192'
-	./$(BUILD_DIR)/padrig play --scenario examples/press_a.jsonl --backend jsonl --remap-file examples/switch_layout.remap --quiet | grep -q '"buttons":8192'
-	./$(BUILD_DIR)/padrig expect --scenario examples/gate_matrix.jsonl --expected tests/golden/gate_matrix.wire.jsonl --quiet
-	sh tests/test-cli-expect.sh ./$(BUILD_DIR)/padrig
-	sh tests/test-cli-remap.sh ./$(BUILD_DIR)/padrig
-	sh tests/test-cli-playback.sh ./$(BUILD_DIR)/padrig
-	./$(BUILD_DIR)/padrig validate --scenario examples/synthetic_gates.jsonl
-	./$(BUILD_DIR)/padrig play --scenario examples/synthetic_gates.jsonl --backend jsonl --quiet > /dev/null
-	@if command -v python3 >/dev/null 2>&1; then \
+test: $(CLI_BIN) $(TEST_BIN)
+	./$(TEST_BIN)
+	./$(CLI_BIN) validate --scenario examples/press_a.jsonl
+	./$(CLI_BIN) play --scenario examples/press_a.jsonl --backend dump --quiet
+	./$(CLI_BIN) validate --scenario examples/press_a.jsonl --remap 'A=B,B=A,LT=RT,RT=LT' --quiet
+	./$(CLI_BIN) validate --scenario examples/press_a.jsonl --remap-file examples/switch_layout.remap --quiet
+	./$(CLI_BIN) play --scenario examples/press_a.jsonl --backend jsonl --remap 'A=B,B=A' --quiet | grep -q '"buttons":8192'
+	./$(CLI_BIN) play --scenario examples/press_a.jsonl --backend jsonl --remap-file examples/switch_layout.remap --quiet | grep -q '"buttons":8192'
+	./$(CLI_BIN) expect --scenario examples/gate_matrix.jsonl --expected tests/golden/gate_matrix.wire.jsonl --quiet
+	sh tests/test-cli-expect.sh ./$(CLI_BIN)
+	sh tests/test-cli-remap.sh ./$(CLI_BIN)
+	sh tests/test-cli-playback.sh ./$(CLI_BIN)
+	./$(CLI_BIN) validate --scenario examples/synthetic_gates.jsonl
+	./$(CLI_BIN) play --scenario examples/synthetic_gates.jsonl --backend jsonl --quiet > /dev/null
+	@if command -v python3 >/dev/null 2>&1 && python3 -c 'pass' >/dev/null 2>&1; then \
 		python3 scripts/timeline_replay.py --scenario examples/synthetic_gates.jsonl --check; \
-		python3 tests/test_ojd_backend.py ./build/padrig; \
+		if [ -n "$(OJD_PY_TEST)" ]; then python3 $(OJD_PY_TEST) ./$(CLI_BIN); fi; \
 	fi
-	@if command -v python3 >/dev/null 2>&1; then \
-		PYTHONPATH=bindings/python PADRIG_BIN="$(CURDIR)/$(BUILD_DIR)/padrig" \
+	@if command -v python3 >/dev/null 2>&1 && python3 -c 'pass' >/dev/null 2>&1; then \
+		PYTHONPATH=bindings/python PADRIG_BIN="$(PADRIG_BIN_ABS)" \
 			python3 -m unittest discover -s bindings/python/tests -q; \
 	fi
 	@if command -v node >/dev/null 2>&1; then \
-		PADRIG_BIN="$(CURDIR)/$(BUILD_DIR)/padrig" \
+		PADRIG_BIN="$(PADRIG_BIN_ABS)" \
 			node --test bindings/node/test/*.test.js; \
 	fi
 
@@ -118,17 +138,17 @@ test-packages: all
 	sh tests/test-packages.sh
 
 install: all
-	$(INSTALL) -d $(DESTDIR)$(BINDIR) $(DESTDIR)$(LIBDIR) \
-		$(DESTDIR)$(INCLUDEDIR)/padrig $(DESTDIR)$(PKGCONFIGDIR)
-	$(INSTALL) -m 0755 $(BUILD_DIR)/padrig $(DESTDIR)$(BINDIR)/padrig
-	$(INSTALL) -m 0644 $(STATIC_LIB) $(DESTDIR)$(LIBDIR)/libpadrig.a
-	$(INSTALL) -m 0644 include/padrig/*.h $(DESTDIR)$(INCLUDEDIR)/padrig/
-	$(INSTALL) -m 0644 $(PC_FILE) $(DESTDIR)$(PKGCONFIGDIR)/padrig.pc
+	$(INSTALL) -d "$(DESTDIR)$(BINDIR)" "$(DESTDIR)$(LIBDIR)" \
+		"$(DESTDIR)$(INCLUDEDIR)/padrig" "$(DESTDIR)$(PKGCONFIGDIR)"
+	$(INSTALL) -m 0755 $(CLI_BIN) "$(DESTDIR)$(BINDIR)/padrig$(EXEEXT)"
+	$(INSTALL) -m 0644 $(STATIC_LIB) "$(DESTDIR)$(LIBDIR)/libpadrig.a"
+	$(INSTALL) -m 0644 include/padrig/*.h "$(DESTDIR)$(INCLUDEDIR)/padrig/"
+	$(INSTALL) -m 0644 $(PC_FILE) "$(DESTDIR)$(PKGCONFIGDIR)/padrig.pc"
 
 uninstall:
-	rm -f $(DESTDIR)$(BINDIR)/padrig
-	rm -f $(DESTDIR)$(LIBDIR)/libpadrig.a
-	rm -f $(DESTDIR)$(PKGCONFIGDIR)/padrig.pc
+	rm -f "$(DESTDIR)$(BINDIR)/padrig$(EXEEXT)"
+	rm -f "$(DESTDIR)$(LIBDIR)/libpadrig.a"
+	rm -f "$(DESTDIR)$(PKGCONFIGDIR)/padrig.pc"
 	@for h in include/padrig/*.h; do \
 		rm -f "$(DESTDIR)$(INCLUDEDIR)/padrig/$$(basename "$$h")"; \
 	done
