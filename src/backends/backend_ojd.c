@@ -22,6 +22,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "../core/padrig_locale.h"
+#include "../core/padrig_str.h"
 #ifndef _WIN32
 #include <errno.h>
 #include <fcntl.h>
@@ -300,11 +302,15 @@ int padrig_ojd_format_frame(const padrig_device_t *device, char *buf, size_t cap
     double ry = clean_unit(-padrig_axis_to_unit(s->right_y));
     double lt = clean_unit(trigger_unit(s->left_trigger));
     double rt = clean_unit(trigger_unit(s->right_trigger));
-    if (append_text(buf, cap, &used,
+    padrig_clocale_t loc;
+    padrig_clocale_enter(&loc);
+    int arc = append_text(buf, cap, &used,
                     "],\"axes\":{\"LeftStickX\":%.4f,\"LeftStickY\":%.4f,"
                     "\"RightStickX\":%.4f,\"RightStickY\":%.4f,"
                     "\"LeftTrigger\":%.4f,\"RightTrigger\":%.4f}}",
-                    lx, ly, rx, ry, lt, rt) != 0)
+                    lx, ly, rx, ry, lt, rt);
+    padrig_clocale_leave(&loc);
+    if (arc != 0)
         return -1;
     return (int)used;
 }
@@ -313,72 +319,97 @@ int padrig_ojd_format_frame(const padrig_device_t *device, char *buf, size_t cap
 
 /* Minimal JSON field extraction for endpoint control lines. */
 
-static int json_get_string(const char *json, const char *key, char *out, size_t cap) {
-    char pattern[64];
-    if (!out || cap == 0) return 0;
-    out[0] = '\0';
-    int pn = snprintf(pattern, sizeof(pattern), "\"%s\"", key);
-    if (pn < 0 || (size_t)pn >= sizeof(pattern)) return 0;
+/* Structure-aware top-level key scan, same quote/escape/depth state as the
+ * scenario parser: a decoy inside a string value (e.g. "message":"{"kind":...")
+ * cannot shadow the real key the way a raw strstr + prev-char check would. */
+static const char *ojd_find_key(const char *json, const char *key) {
+    size_t keylen = strlen(key);
     const char *p = json;
-    while ((p = strstr(p, pattern)) != NULL) {
-        if (p != json) {
-            const char *prev = p;
-            while (prev > json && (prev[-1] == ' ' || prev[-1] == '\t' || prev[-1] == '\r' ||
-                                   prev[-1] == '\n'))
-                --prev;
-            if (prev > json && prev[-1] != ',' && prev[-1] != '{') {
-                p += (size_t)pn;
-                continue;
-            }
-        }
-        const char *q = p + (size_t)pn;
-        while (*q == ' ' || *q == '\t' || *q == '\r' || *q == '\n') ++q;
-        if (*q != ':') {
-            p = q;
-            continue;
-        }
-        ++q;
-        while (*q == ' ' || *q == '\t' || *q == '\r' || *q == '\n') ++q;
-        if (*q != '"') {
-            p = q;
-            continue;
-        }
-        ++q;
-        size_t len = 0;
-        while (*q != '\0' && *q != '"') {
-            unsigned char ch = (unsigned char)*q++;
-            if (ch == '\\') {
-                if (*q == '\0') break;
-                char esc = *q++;
-                switch (esc) {
-                    case '"': ch = '"'; break;
-                    case '\\': ch = '\\'; break;
-                    case '/': ch = '/'; break;
-                    case 'b': ch = '\b'; break;
-                    case 'f': ch = '\f'; break;
-                    case 'n': ch = '\n'; break;
-                    case 'r': ch = '\r'; break;
-                    case 't': ch = '\t'; break;
-                    default:
-                        /* Unknown or \u escapes return -1. */
-                        out[0] = '\0';
-                        return -1;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') ++p;
+    if (*p != '{') return NULL;
+    ++p;
+    int braces = 1, brackets = 0;
+    bool in_str = false, esc = false, expect_key = true, is_key = false;
+    const char *key_start = NULL;
+    for (; *p; ++p) {
+        char c = *p;
+        if (in_str) {
+            if (esc) esc = false;
+            else if (c == '\\') esc = true;
+            else if (c == '"') {
+                in_str = false;
+                if (is_key) {
+                    is_key = false;
+                    if ((size_t)(p - key_start) == keylen &&
+                        strncmp(key_start, key, keylen) == 0) {
+                        const char *q = p + 1;
+                        while (*q == ' ' || *q == '\t' || *q == '\r' || *q == '\n') ++q;
+                        if (*q != ':') return NULL;
+                        ++q;
+                        while (*q == ' ' || *q == '\t' || *q == '\r' || *q == '\n') ++q;
+                        return q;
+                    }
                 }
             }
-            if (len + 1 >= cap) {
-                out[0] = '\0';
-                return -1;
-            }
-            out[len++] = (char)ch;
+            continue;
         }
-        if (*q != '"') {
+        if (c == '"') {
+            in_str = true;
+            if (braces == 1 && brackets == 0 && expect_key) {
+                is_key = true;
+                key_start = p + 1;
+                expect_key = false;
+            }
+            continue;
+        }
+        if (c == '{') ++braces;
+        else if (c == '}') --braces;
+        else if (c == '[') ++brackets;
+        else if (c == ']') --brackets;
+        else if (c == ',' && braces == 1 && brackets == 0) expect_key = true;
+    }
+    return NULL;
+}
+
+static int json_get_string(const char *json, const char *key, char *out, size_t cap) {
+    if (!out || cap == 0) return 0;
+    out[0] = '\0';
+    const char *q = ojd_find_key(json, key);
+    if (!q || *q != '"') return 0;
+    ++q;
+    size_t len = 0;
+    while (*q != '\0' && *q != '"') {
+        unsigned char ch = (unsigned char)*q++;
+        if (ch == '\\') {
+            if (*q == '\0') break;
+            char esc = *q++;
+            switch (esc) {
+                case '"': ch = '"'; break;
+                case '\\': ch = '\\'; break;
+                case '/': ch = '/'; break;
+                case 'b': ch = '\b'; break;
+                case 'f': ch = '\f'; break;
+                case 'n': ch = '\n'; break;
+                case 'r': ch = '\r'; break;
+                case 't': ch = '\t'; break;
+                default:
+                    /* Unknown or \u escapes return -1. */
+                    out[0] = '\0';
+                    return -1;
+            }
+        }
+        if (len + 1 >= cap) {
             out[0] = '\0';
             return -1;
         }
-        out[len] = '\0';
-        return 1;
+        out[len++] = (char)ch;
     }
-    return 0;
+    if (*q != '"') {
+        out[0] = '\0';
+        return -1;
+    }
+    out[len] = '\0';
+    return 1;
 }
 
 static int json_kind_is(const char *line, const char *expected) {
@@ -394,14 +425,19 @@ static void status_summary(const char *line, char *out, size_t cap) {
     message[0] = '\0';
     (void)json_get_string(line, "code", code, sizeof(code));
     (void)json_get_string(line, "message", message, sizeof(message));
-    if (code[0] && message[0]) {
-        snprintf(out, cap, "%s: %s", code, message);
-    } else if (code[0]) {
-        snprintf(out, cap, "%s", code);
-    } else if (message[0]) {
-        snprintf(out, cap, "%s", message);
+    /* The endpoint controls these strings; escape before echoing to a terminal. */
+    char sc[128], sm[768];
+    padrig_escape(code, sc, sizeof(sc));
+    padrig_escape(message, sm, sizeof(sm));
+    if (sc[0] && sm[0]) {
+        snprintf(out, cap, "%s: %s", sc, sm);
+    } else if (sc[0]) {
+        snprintf(out, cap, "%s", sc);
+    } else if (sm[0]) {
+        snprintf(out, cap, "%s", sm);
     } else {
-        snprintf(out, cap, "%.180s", line);
+        padrig_escape(line, sm, sizeof(sm));
+        snprintf(out, cap, "%s", sm);
     }
 }
 
@@ -516,7 +552,7 @@ done:
 
 static int64_t monotonic_ms(void) {
     struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
     return (int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000L);
 }
 
