@@ -66,6 +66,27 @@ static int make_temp_with(const char *content, char *path, size_t cap) {
     return 0;
 }
 
+/* Like make_temp_with but writes an explicit byte count, so embedded NULs survive. */
+static int make_temp_bytes(const char *data, size_t len, char *path, size_t cap) {
+    char tmpl[] = PADRIG_TEST_TMP "padrig_test_XXXXXX";
+    int fd = mkstemp(tmpl);
+    if (fd < 0) return -1;
+    size_t off = 0;
+    while (off < len) {
+#ifdef _WIN32
+        int w = _write(fd, data + off, (unsigned int)(len - off));
+#else
+        ssize_t w = write(fd, data + off, len - off);
+#endif
+        if (w <= 0) break;
+        off += (size_t)w;
+    }
+    close(fd);
+    if (strlen(tmpl) + 1 > cap) return -1;
+    memcpy(path, tmpl, strlen(tmpl) + 1);
+    return 0;
+}
+
 static void test_buttons(void) {
     uint16_t seen = 0;
     for (int i = 0; i < (int)PADRIG_BUTTON_COUNT; i++) {
@@ -213,6 +234,10 @@ static void test_axis_conversion(void) {
     CHECK(padrig_axis_from_unit(-0.5) == -16384);
     CHECK(fabs(padrig_axis_to_unit(-32768) + 1.0) < 1e-9);
     CHECK(fabs(padrig_axis_to_unit(32767) - 1.0) < 1e-9);
+    /* The largest double below 0.5 rounds to 0; add-then-truncate slipped it to
+     * -1 because scaled - 0.5 rounds up to -1.0 in floating point. */
+    CHECK(padrig_axis_from_unit(-0.000015258789062499998) == 0);
+    CHECK(padrig_axis_from_unit(0.000015258789062499998) == 0);
 }
 
 static void test_json(void) {
@@ -427,6 +452,32 @@ static void test_event_format_json(void) {
         CHECK(fabs(sc.events[9].time_s - 2.5) < 1e-9);
     }
     padrig_scenario_free(&sc);
+
+    /* High-precision values must survive format->parse exactly: a fixed %.9g
+     * dropped digits past 9 significant and flipped the int16 an axis maps to. */
+    {
+        padrig_event_t hi;
+        memset(&hi, 0, sizeof(hi));
+        hi.type = PADRIG_EVENT_STICK;
+        hi.time_s = 0.12345678901234567;
+        hi.x = -2.5 / 32768.0;
+        hi.y = 1.5 / 32767.0;
+        char line[256], hi_jsonl[300], p[256], e[512];
+        CHECK(padrig_event_format_json(&hi, line, sizeof(line)) > 0);
+        snprintf(hi_jsonl, sizeof(hi_jsonl), "%s\n", line);
+        CHECK(make_temp_with(hi_jsonl, p, sizeof(p)) == 0);
+        padrig_scenario_t s2;
+        CHECK(padrig_scenario_load(p, &s2, e, sizeof(e)));
+        unlink(p);
+        CHECK(s2.count == 1);
+        if (s2.count == 1) {
+            CHECK(s2.events[0].x == hi.x && s2.events[0].y == hi.y);
+            CHECK(s2.events[0].time_s == hi.time_s);
+            CHECK(padrig_axis_from_unit(s2.events[0].x) == padrig_axis_from_unit(hi.x));
+            CHECK(padrig_axis_from_unit(s2.events[0].y) == padrig_axis_from_unit(hi.y));
+        }
+        padrig_scenario_free(&s2);
+    }
 }
 
 static void test_scenario_load_examples(void) {
@@ -583,6 +634,39 @@ static void test_scenario_errors(void) {
     CHECK(sc.count == 1);
     padrig_scenario_free(&sc);
     unlink(path);
+
+    /* An asymmetric escaped quote leaves a literal "button" inside a string value;
+     * key extraction must still find the real top-level button, not the decoy. */
+    CHECK(make_temp_with("{\"note\":\"\\\"button\":\"B\",\"op\":\"press\",\"button\":\"A\",\"t\":0.1}\n",
+                         path, sizeof(path)) == 0);
+    CHECK(padrig_scenario_load(path, &sc, err, sizeof(err)));
+    CHECK(sc.count == 1 && sc.events[0].button == PADRIG_BUTTON_A &&
+          sc.events[0].type == PADRIG_EVENT_PRESS);
+    padrig_scenario_free(&sc);
+    unlink(path);
+
+    CHECK(make_temp_with("{\"note\":\"\\\"op\":\"neutral\",\"op\":\"press\",\"button\":\"A\",\"t\":0}\n",
+                         path, sizeof(path)) == 0);
+    CHECK(padrig_scenario_load(path, &sc, err, sizeof(err)));
+    CHECK(sc.count == 1 && sc.events[0].type == PADRIG_EVENT_PRESS);
+    padrig_scenario_free(&sc);
+    unlink(path);
+
+    /* An embedded NUL must not smuggle content past the trailing-garbage check. */
+    {
+        const char nul_tail[] = "{\"t\":0,\"op\":\"neutral\"}\0JUNK\n";
+        CHECK(make_temp_bytes(nul_tail, sizeof(nul_tail) - 1, path, sizeof(path)) == 0);
+        CHECK(!padrig_scenario_load(path, &sc, err, sizeof(err)));
+        CHECK(strstr(err, "NUL") != NULL);
+        unlink(path);
+    }
+    {
+        const char nul_mid[] = "{\"t\":0,\0\"op\":\"neutral\"}\n";
+        CHECK(make_temp_bytes(nul_mid, sizeof(nul_mid) - 1, path, sizeof(path)) == 0);
+        CHECK(!padrig_scenario_load(path, &sc, err, sizeof(err)));
+        CHECK(strstr(err, "NUL") != NULL);
+        unlink(path);
+    }
 }
 
 static void test_scenario_apply(void) {
@@ -1029,12 +1113,12 @@ static void test_ojd_config_errors(void) {
     /* The Windows stub refuses every ojd spec; crypto and frame tests still run. */
     char err[512];
     CHECK(padrig_backend_open("ojd", err, sizeof(err)) == NULL);
-    CHECK(strstr(err, "only available on macOS") != NULL);
+    CHECK(strstr(err, "only available on macOS/Linux") != NULL);
     CHECK(padrig_backend_open("ojd:generic", err, sizeof(err)) == NULL);
-    CHECK(strstr(err, "only available on macOS") != NULL);
+    CHECK(strstr(err, "only available on macOS/Linux") != NULL);
     char detail[512];
     CHECK(padrig_ojd_probe(detail, sizeof(detail)) == -1);
-    CHECK(strstr(detail, "only available on macOS") != NULL);
+    CHECK(strstr(detail, "only available on macOS/Linux") != NULL);
 }
 #endif
 
