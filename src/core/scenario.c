@@ -380,7 +380,10 @@ bool padrig_scenario_load(const char *path, padrig_scenario_t *out, char *err, s
         return false;
     }
     memset(out, 0, sizeof(*out));
-    FILE *fp = padrig_fopen(path, "r");
+    /* Binary mode: Windows text mode collapses CRLF and treats 0x1A as EOF, which
+     * silently drops events and diverges from POSIX. Read raw bytes and normalize
+     * CRLF below so every platform counts the same content. */
+    FILE *fp = padrig_fopen(path, "rb");
     if (!fp) {
         set_error(err, errcap, "cannot open %s: %s", path, strerror(errno));
         return false;
@@ -410,6 +413,14 @@ bool padrig_scenario_load(const char *path, padrig_scenario_t *out, char *err, s
             (unsigned char)line[2] == 0xBF) {
             memmove(line, line + 3, len - 3);
             len -= 3;
+            line[len] = '\0';
+        }
+        /* Normalize a trailing CRLF to LF so the content budget and parser see the
+         * same bytes everywhere; binary mode keeps the \r that Windows text mode
+         * would have dropped, and a CRLF ending is encoding, not content. */
+        if (len >= 2 && line[len - 1] == '\n' && line[len - 2] == '\r') {
+            line[len - 2] = '\n';
+            --len;
             line[len] = '\0';
         }
         if (memchr(line, '\0', len) != NULL) {
