@@ -8,6 +8,7 @@ The classes and helpers below mirror the CLI commands and raise
 from __future__ import annotations
 
 import errno
+import math
 import os
 import shutil
 import subprocess
@@ -106,8 +107,9 @@ def _spawn_error(binary: str, exc: OSError) -> OSError:
 def _clean_env(env: Optional[Mapping[str, str]]) -> Optional[dict]:
     if env is None:
         return None
-    # Drop None values the way Node drops undefined, so a caller can unset a var.
-    return {k: v for k, v in env.items() if v is not None}
+    # Drop None values the way Node drops undefined, so a caller can unset a var;
+    # coerce the rest to str so a non-str value matches Node instead of raising.
+    return {str(k): str(v) for k, v in env.items() if v is not None}
 
 
 def _path_arg(value: PathLike) -> str:
@@ -139,6 +141,10 @@ def default_binary() -> str:
 def _command_line(binary: str, args: Sequence[Any]) -> List[str]:
     if isinstance(args, (str, bytes)):
         raise TypeError("args must be a sequence of arguments, not a single string")
+    # Node requires an array; reject dict/set/generator too rather than iterating
+    # keys or a nondeterministic order into argv.
+    if not isinstance(args, (list, tuple)):
+        raise TypeError("args must be a list or tuple of arguments")
     converted: List[str] = []
     for arg in args:
         if isinstance(arg, os.PathLike):
@@ -197,8 +203,13 @@ class Padrig:
         :class:`PadrigTimeoutError` is raised regardless of ``check``.
         """
 
-        if timeout is not None and timeout <= 0:
-            raise ValueError("timeout must be a positive number of seconds")
+        if timeout is not None and (
+            isinstance(timeout, bool)
+            or not isinstance(timeout, (int, float))
+            or not math.isfinite(timeout)
+            or timeout <= 0
+        ):
+            raise ValueError("timeout must be a positive finite number of seconds")
         binary = self.binary
         cmd = _command_line(binary, args)
         argv = tuple(cmd[1:])
@@ -221,13 +232,32 @@ class Padrig:
             raise _spawn_error(binary, exc) from exc
         try:
             out, errout = proc.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            proc.terminate()
+        except subprocess.TimeoutExpired as exc:
+            # The bound is on the CLI's lifetime, not pipe EOF: if it already
+            # exited (a grandchild may still hold the pipe), this is not a timeout.
+            if proc.poll() is not None:
+                result = CommandResult(
+                    args=argv,
+                    returncode=proc.returncode,
+                    stdout=exc.output or "",
+                    stderr=exc.stderr or "",
+                )
+                if check is not False and proc.returncode != 0:
+                    raise PadrigError(result.args, result)
+                return result
             try:
-                out, errout = proc.communicate(timeout=_TIMEOUT_GRACE_S)
-            except subprocess.TimeoutExpired:
+                proc.terminate()
+                try:
+                    out, errout = proc.communicate(timeout=_TIMEOUT_GRACE_S)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    out, errout = proc.communicate()
+            except BaseException:
+                # A KeyboardInterrupt during the grace window must still kill+reap
+                # the child; the CLI traps SIGTERM, so it would otherwise orphan.
                 proc.kill()
-                out, errout = proc.communicate()
+                proc.wait()
+                raise
             result = CommandResult(
                 args=argv,
                 returncode=proc.returncode,
@@ -247,7 +277,7 @@ class Padrig:
             stdout=out,
             stderr=errout,
         )
-        if check and proc.returncode != 0:
+        if check is not False and proc.returncode != 0:
             raise PadrigError(result.args, result)
         return result
 
@@ -258,11 +288,12 @@ class Padrig:
     ) -> "subprocess.Popen[str]":
         """Start ``padrig`` without waiting (for ``--loop`` or streaming).
 
-        The wrapper fixes ``shell=False`` and UTF-8 text mode; passing ``shell``
-        or ``text`` raises ``TypeError`` rather than a confusing Popen collision.
+        The wrapper fixes ``shell=False`` and UTF-8 text mode; passing ``shell``,
+        ``text`` or its ``universal_newlines`` alias raises ``TypeError`` rather
+        than a confusing Popen collision.
         """
 
-        for fixed in ("shell", "text"):
+        for fixed in ("shell", "text", "universal_newlines"):
             if fixed in kwargs:
                 raise TypeError(
                     f"popen() fixes {fixed!r} (shell=False, UTF-8 text); do not pass it"
@@ -273,8 +304,10 @@ class Padrig:
         cmd = _command_line(binary, args)
         # Match run(): the CLI emits UTF-8, so never fall back to the locale
         # (cp936/strict on Windows kills the reader thread on non-ASCII content).
-        kwargs.setdefault("encoding", "utf-8")
-        kwargs.setdefault("errors", "replace")
+        # Pin these rather than setdefault so a caller override cannot reintroduce
+        # the locale crash.
+        kwargs["encoding"] = "utf-8"
+        kwargs["errors"] = "replace"
         try:
             return subprocess.Popen(cmd, text=True, shell=False, **kwargs)
         except OSError as exc:
@@ -299,7 +332,7 @@ class Padrig:
     ) -> CommandResult:
         args = ["validate", "--scenario", _path_arg(scenario)]
         _append_remap(args, remap, remap_file)
-        if quiet:
+        if quiet is not False:
             args.append("--quiet")
         return self.run(
             args, check=check, timeout=timeout, cwd=cwd, env=env
@@ -322,7 +355,7 @@ class Padrig:
         _append_remap(args, remap, remap_file)
         if output is not None:
             args.extend(["--output", _path_arg(output)])
-        if quiet:
+        if quiet is not False:
             args.append("--quiet")
         return self.run(
             args, check=check, timeout=timeout, cwd=cwd, env=env
@@ -352,7 +385,7 @@ class Padrig:
         if update:
             args.append("--update")
         _append_remap(args, remap, remap_file)
-        if quiet:
+        if quiet is not False:
             args.append("--quiet")
         return self.run(
             args, check=check, timeout=timeout, cwd=cwd, env=env
@@ -387,7 +420,7 @@ class Padrig:
             args.extend(["--repeat", _option_arg(repeat)])
         if loop:
             args.append("--loop")
-        if quiet:
+        if quiet is not False:
             args.append("--quiet")
         return self.run(
             args, check=check, timeout=timeout, cwd=cwd, env=env
@@ -421,7 +454,7 @@ class Padrig:
             args.extend(["--repeat", _option_arg(repeat)])
         if loop:
             args.append("--loop")
-        if quiet:
+        if quiet is not False:
             args.append("--quiet")
         return self.run(
             args, check=check, timeout=timeout, cwd=cwd, env=env

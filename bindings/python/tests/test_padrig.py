@@ -306,6 +306,83 @@ class PadrigBindingTests(unittest.TestCase):
         # The wrapper must kill+reap the child, not orphan a sleeping process.
         self.assertIsNotNone(captured["proc"].poll())
 
+    def test_clean_exit_before_deadline_is_not_timeout(self):
+        # The child exits 0 well before the deadline; a grandchild holds the pipe
+        # past it. The bound is on the CLI's lifetime, so this is not a timeout.
+        code = (
+            "import subprocess,sys;"
+            "subprocess.Popen([sys.executable,'-c','import time;time.sleep(0.8)'],"
+            "stdout=sys.stdout,stderr=sys.stderr);"
+            "sys.stdout.write('done\\n');sys.stdout.flush();sys.exit(0)"
+        )
+        pyclient = padrig.Padrig(sys.executable)
+        result = pyclient.run(["-c", code], timeout=0.2)
+        self.assertEqual(result.returncode, 0)
+
+    def test_grace_window_interrupt_kills_child(self):
+        # A KeyboardInterrupt during the SIGTERM grace window must still kill+reap;
+        # the CLI traps SIGTERM, so it would otherwise orphan on POSIX.
+        captured = {}
+        real_popen = subprocess.Popen
+
+        class TrackingPopen(real_popen):
+            def __init__(self, *a, **k):
+                super().__init__(*a, **k)
+                captured["proc"] = self
+
+        calls = {"n": 0}
+
+        def fake_communicate(self, input=None, timeout=None):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise subprocess.TimeoutExpired(self.args, timeout or 0)
+            raise KeyboardInterrupt
+
+        pyclient = padrig.Padrig(sys.executable)
+        with mock.patch.object(subprocess, "Popen", TrackingPopen):
+            with mock.patch.object(TrackingPopen, "communicate", fake_communicate):
+                with self.assertRaises(KeyboardInterrupt):
+                    pyclient.run(["-c", "import time; time.sleep(30)"], timeout=0.1)
+        self.assertIsNotNone(captured["proc"].poll())
+
+    def test_non_finite_non_number_timeout_rejected(self):
+        for bad in (float("nan"), float("inf"), float("-inf"), "5", True):
+            with self.assertRaises(ValueError):
+                CLIENT.run(["version"], timeout=bad)
+
+    def test_popen_universal_newlines_alias_rejected(self):
+        with self.assertRaises(TypeError):
+            CLIENT.popen(["version"], universal_newlines=True)
+
+    def test_popen_encoding_pinned_utf8(self):
+        proc = CLIENT.popen(["version"], stdout=subprocess.PIPE, encoding="ascii")
+        enc = proc.stdout.encoding.lower().replace("-", "").replace("_", "")
+        self.assertEqual(enc, "utf8")
+        proc.communicate(timeout=10)
+
+    def test_check_falsy_but_not_false_is_strict(self):
+        for check in (0, None, ""):
+            with self.assertRaises(padrig.PadrigError):
+                CLIENT.validate(self.tmpdir / "missing.jsonl", check=check)
+
+    def test_quiet_falsy_but_not_false_still_quiets(self):
+        result = CLIENT.validate(REPO / "examples" / "press_a.jsonl", quiet=0)
+        self.assertEqual(result.stdout, "")
+
+    def test_env_non_str_values_coerced(self):
+        env = dict(os.environ)
+        env["PADRIG_TEST_NUM"] = 123
+        result = CLIENT.run(["version"], env=env)
+        self.assertEqual(result.returncode, 0)
+
+    def test_dict_set_generator_args_rejected(self):
+        with self.assertRaises(TypeError):
+            CLIENT.run({"a": 1})
+        with self.assertRaises(TypeError):
+            CLIENT.run({"version"})
+        with self.assertRaises(TypeError):
+            CLIENT.run(x for x in ["version"])
+
 
 if __name__ == "__main__":
     unittest.main()
