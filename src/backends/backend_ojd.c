@@ -892,10 +892,14 @@ int padrig_ojd_probe(char *detail, size_t detailcap) {
         version[0] = '\0';
         (void)json_get_string(line, "apiVersion", version, sizeof(version));
         if (detail && detailcap) {
-            if (version[0])
-                snprintf(detail, detailcap, "ready at %s (%s)", ctx.socket_path, version);
-            else
+            if (version[0]) {
+                /* Endpoint-controlled text: escape control bytes like status_summary. */
+                char safe[sizeof(version) * 4 + 1];
+                padrig_escape(version, safe, sizeof(safe));
+                snprintf(detail, detailcap, "ready at %s (%s)", ctx.socket_path, safe);
+            } else {
                 snprintf(detail, detailcap, "ready at %s", ctx.socket_path);
+            }
         }
     }
     rc = 0;
