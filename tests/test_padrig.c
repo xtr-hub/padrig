@@ -817,6 +817,22 @@ static void test_scenario_errors(void) {
         unlink(path);
     }
     {
+        /* Same budget with a CRLF ending: the CR is encoding, not content, so a
+         * max-content BOM+CRLF line loads just like the LF one above. */
+        char big[4096 + 64];
+        size_t off = 3;
+        memcpy(big, "\xEF\xBB\xBF", 3);
+        memcpy(big + off, "{\"t\":0,\"op\":\"neutral\"}", 22); off += 22;
+        memset(big + off, ' ', 4094 - 22); off += 4094 - 22;
+        big[off++] = '\r';
+        big[off++] = '\n';
+        CHECK(make_temp_bytes(big, off, path, sizeof(path)) == 0);
+        CHECK(padrig_scenario_load(path, &sc, err, sizeof(err)));
+        CHECK(sc.count == 1);
+        padrig_scenario_free(&sc);
+        unlink(path);
+    }
+    {
         /* Over-cap content behind a BOM reports "line too long", not a truncated
          * "unterminated JSON object". */
         char big[4096 + 64];

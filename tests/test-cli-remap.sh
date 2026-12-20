@@ -108,6 +108,13 @@ expect_rc 2 "$padrig" validate --scenario examples/press_a.jsonl \
     --remap-file "$tmp/nul.remap" --quiet
 grep -q 'embedded NUL' "$tmp/stderr" || fail "NUL remap file diagnostic"
 
+# A stray 0x1A must be content the parser rejects, not a Windows text-mode EOF
+# that silently truncates the mapping (binary read, mirrors the NUL case).
+printf 'A=B,B=A\032X=Y,Y=X\n' >"$tmp/sub.remap"
+expect_rc 2 "$padrig" validate --scenario examples/press_a.jsonl \
+    --remap-file "$tmp/sub.remap" --quiet
+grep -q "multiple '=' in remap mapping" "$tmp/stderr" || fail "0x1A remap file diagnostic"
+
 # Failed remap leaves existing output intact.
 printf 'keep\n' >"$tmp/keep.jsonl"
 expect_rc 1 "$padrig" remap --scenario "$tmp/missing.jsonl" --remap 'A=B,B=A' \
