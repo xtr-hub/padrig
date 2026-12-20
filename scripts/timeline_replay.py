@@ -21,6 +21,7 @@ Examples:
   scripts/timeline_replay.py --scenario examples/synthetic_gates.jsonl --check
 """
 import argparse
+import errno
 import json
 import math
 import os
@@ -118,10 +119,19 @@ def _raw_top_keys(line):
 def _parse_float(s):
     f = float(s)
     # C strtod flags ERANGE when a nonzero literal underflows to zero; json silently
-    # yields 0.0. Reject so the reference accepts exactly what the parser does.
-    if f == 0.0 and any(c in "123456789" for c in s):
+    # yields 0.0. Reject so the reference accepts exactly what the parser does. Scan
+    # the mantissa only: a zero mantissa (0e-999) is exactly zero, not an underflow.
+    mantissa = s.split("e")[0].split("E")[0]
+    if f == 0.0 and any(c in "123456789" for c in mantissa):
         raise ValueError("number underflows to zero")
     return f
+
+
+def _is_closed_pipe(exc):
+    # A reader that closed the pipe (`... | head`) is a benign Unix-filter exit:
+    # POSIX raises BrokenPipeError (EPIPE), Windows reports EINVAL on the closed
+    # stdout pipe. Any other OSError (bad fd, disk full) is a real write failure.
+    return isinstance(exc, BrokenPipeError) or exc.errno in (errno.EPIPE, errno.EINVAL)
 
 
 def _finite_float(v):
@@ -282,7 +292,13 @@ def main(argv=None):
     events = load_scenario(args.scenario)
     timeline = flatten(events, args.offset_ms, args.speed)
     if args.check:
-        print("ok: %s - %d event(s), %d timeline line(s)" % (args.scenario, len(events), len(timeline)))
+        try:
+            print("ok: %s - %d event(s), %d timeline line(s)" % (args.scenario, len(events), len(timeline)))
+            sys.stdout.flush()  # pipe stdout is block-buffered; force the write here so a closed pipe is caught
+        except OSError as exc:
+            if not _is_closed_pipe(exc):
+                raise
+            os._exit(141)
         return 0
 
     if args.out == "-":
@@ -310,12 +326,13 @@ def main(argv=None):
                         die("timestamp too large to replay in real time")
             out.write(json.dumps(item, separators=(",", ":"), ensure_ascii=True) + "\n")
             out.flush()
-    except (BrokenPipeError, OSError):
+    except OSError as exc:
         # The reader closed the pipe (`... | head`): behave like a Unix filter and
         # exit quietly, not with a traceback. POSIX dies by SIGPIPE (141) before
-        # reaching here; Windows raises OSError on the closed pipe instead.
-        if close_out:
-            raise  # a real file write error, not a closed pipe
+        # reaching here; Windows raises OSError on the closed pipe instead. A real
+        # file write error (close_out) or a non-pipe OSError must still propagate.
+        if close_out or not _is_closed_pipe(exc):
+            raise
         os._exit(141)
     finally:
         if close_out:

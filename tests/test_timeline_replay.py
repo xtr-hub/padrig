@@ -9,6 +9,7 @@ import contextlib
 import io
 import math
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -131,6 +132,15 @@ class ScenarioParityTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self._load('{"t":0,"op":"trigger","axis":"RT","value":1e-400}\n')
 
+    def test_zero_mantissa_exponent_accepted(self):
+        # A zero mantissa is exactly zero, not an underflow, even with nonzero
+        # exponent digits; C strtod accepts these (errno 0). Scan mantissa only.
+        for lit in ("0e1", "0e999", "0.0e5", "-0e5", "0e-999", "0E5", "-0.0e-999"):
+            events = self._load('{"t":0,"op":"trigger","axis":"RT","value":%s}\n' % lit)
+            self.assertEqual(len(events), 1, lit)
+        events = self._load('{"t":0e999,"op":"neutral"}\n')
+        self.assertEqual(events[0][1], 0.0)
+
     def test_bom_file_accepted(self):
         p = self.tmpdir / "bom.jsonl"
         p.write_bytes(b"\xef\xbb\xbf" + b'{"t":0,"op":"neutral"}\n')
@@ -142,6 +152,67 @@ class ScenarioParityTests(unittest.TestCase):
         for speed in (float("nan"), float("inf"), 0, -1):
             with self.assertRaises(SystemExit):
                 _quiet(tr.flatten, events, 0.0, speed)
+
+
+class BrokenPipeTests(unittest.TestCase):
+    # `timeline | head` closes the read end; the tool must exit like a Unix filter
+    # (quietly, 141) while a genuine write failure still surfaces. POSIX dies by
+    # SIGPIPE (-13); Windows raises OSError on the closed pipe and exits 141.
+    SCRIPT = REPO / "scripts" / "timeline_replay.py"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory(prefix="padrig_pipe_")
+        # Enough lines to overflow the ~64KiB pipe buffer so the child is still
+        # writing (blocked) when the read end closes, not finished-and-exited.
+        big = Path(cls.tmp.name) / "big.jsonl"
+        big.write_text("".join('{"t":%d,"op":"neutral"}\n' % i for i in range(4000)),
+                       encoding="utf-8")
+        cls.big = big
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def _spawn(self, *extra, **kw):
+        return subprocess.Popen(
+            [sys.executable, str(self.SCRIPT), "--scenario", str(self.big), *extra],
+            stderr=subprocess.PIPE, **kw)
+
+    def test_closed_stdout_pipe_exits_quietly(self):
+        proc = self._spawn(stdout=subprocess.PIPE)
+        proc.stdout.readline()  # child is mid-stream
+        proc.stdout.close()     # close read end -> next write hits a closed pipe
+        err = proc.stderr.read()
+        proc.stderr.close()
+        proc.wait(timeout=30)
+        self.assertIn(proc.returncode, (-13, 141), proc.returncode)
+        self.assertEqual(err, b"")
+
+    def test_check_closed_pipe_exits_quietly(self):
+        # --check prints one line; close before the child writes (Python startup
+        # latency guarantees the read end is gone first).
+        proc = self._spawn("--check", stdout=subprocess.PIPE)
+        proc.stdout.close()
+        err = proc.stderr.read()
+        proc.stderr.close()
+        proc.wait(timeout=30)
+        self.assertIn(proc.returncode, (-13, 141), proc.returncode)
+        self.assertEqual(err, b"")
+
+    def test_real_write_error_propagates(self):
+        # A read-only stdout fd is a real write failure (EBADF), not a closed
+        # pipe: it must surface with a traceback, not be swallowed as benign 141.
+        ro = os.open(os.devnull, os.O_RDONLY)
+        try:
+            proc = self._spawn(stdout=ro)
+            err = proc.stderr.read()
+            proc.stderr.close()
+            proc.wait(timeout=30)
+        finally:
+            os.close(ro)
+        self.assertNotIn(proc.returncode, (0, -13, 141), proc.returncode)
+        self.assertIn(b"OSError", err)
 
 
 if __name__ == "__main__":

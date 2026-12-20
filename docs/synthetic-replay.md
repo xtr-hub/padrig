@@ -1,9 +1,10 @@
 # Synthetic input timeline replay
 
 `scripts/timeline_replay.py` flattens a padrig scenario into one timestamped
-JSON object per line. Requires Python 3. Its `--check` is a convenience and is
-more permissive than `padrig validate` (it tolerates nested objects and
-case-insensitive axis/stick tokens); `padrig validate` is the authority.
+JSON object per line. Requires Python 3. Its `--check` is a convenience, not the
+security boundary: a strict JSON decoder that tolerates nested objects and
+case-insensitive axis/stick tokens, yet rejects a few lax inputs C accepts
+(trailing commas, internal `\v`/`\f`). `padrig validate` is the authority.
 
 ## Usage
 
