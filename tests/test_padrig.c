@@ -730,17 +730,30 @@ static void test_ojd_crypto_and_frame(void) {
     CHECK(n > 0);
     CHECK(strcmp(frame,
                  "{\"apiVersion\":\"openjoystickdriver/v1alpha6\",\"kind\":\"Frame\","
-                 "\"buttons\":[\"DpadUp\",\"LeftStickClick\",\"LeftShoulder\",\"Guide\","
-                 "\"South\",\"East\"],\"axes\":{\"LeftStickX\":0.5000,\"LeftStickY\":-0.5000,"
+                 "\"buttons\":[\"LeftStickClick\",\"LeftShoulder\",\"Guide\","
+                 "\"South\",\"East\"],\"dpad\":[\"DpadUp\"],"
+                 "\"axes\":{\"LeftStickX\":0.5000,\"LeftStickY\":-0.5000,"
                  "\"RightStickX\":-0.2500,\"RightStickY\":0.5000,\"LeftTrigger\":0.5020,"
                  "\"RightTrigger\":1.0000}}") == 0);
     CHECK(n == (int)strlen(frame));
     CHECK(padrig_ojd_format_frame(&dev, frame, 16) == -1);
 
+    /* All four D-pad directions travel in the dpad field, in bit order. */
+    padrig_device_neutral(&dev);
+    CHECK(padrig_device_set_button(&dev, PADRIG_BUTTON_DPAD_RIGHT, true));
+    CHECK(padrig_device_set_button(&dev, PADRIG_BUTTON_DPAD_UP, true));
+    CHECK(padrig_device_set_button(&dev, PADRIG_BUTTON_DPAD_LEFT, true));
+    CHECK(padrig_device_set_button(&dev, PADRIG_BUTTON_DPAD_DOWN, true));
+    n = padrig_ojd_format_frame(&dev, frame, sizeof(frame));
+    CHECK(n > 0);
+    CHECK(strstr(frame, "\"buttons\":[]") != NULL);
+    CHECK(strstr(frame, "\"dpad\":[\"DpadUp\",\"DpadDown\",\"DpadLeft\",\"DpadRight\"]") != NULL);
+
     padrig_device_neutral(&dev);
     n = padrig_ojd_format_frame(&dev, frame, sizeof(frame));
     CHECK(n > 0);
     CHECK(strstr(frame, "\"buttons\":[]") != NULL);
+    CHECK(strstr(frame, "\"dpad\":[]") != NULL);
     CHECK(strstr(frame, "\"LeftStickX\":0.0000") != NULL);
     CHECK(strstr(frame, "\"LeftStickY\":0.0000") != NULL);
     CHECK(strstr(frame, "\"RightTrigger\":0.0000") != NULL);

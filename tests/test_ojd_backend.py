@@ -151,6 +151,8 @@ def main():
                 '{"t":0.0,"op":"connect","index":0}',
                 '{"t":0.1,"op":"press","button":"A"}',
                 '{"t":0.5,"op":"release","button":"A"}',
+                '{"t":0.6,"op":"press","button":"DPAD_UP"}',
+                '{"t":0.7,"op":"release","button":"DPAD_UP"}',
                 '{"t":3.0,"op":"press","button":"B"}',
                 '{"t":3.2,"op":"trigger","axis":"RT","value":128}',
                 '{"t":3.4,"op":"stick","stick":"left","x":0.5,"y":-0.5}',
@@ -183,22 +185,30 @@ def main():
         }, f"FeedRequest: {run.get('feed_request')}")
 
         frames = run.get("frames", [])
-        check(len(frames) == 6, f"expected 6 Frame lines, got {len(frames)}: {frames}")
+        check(len(frames) == 8, f"expected 8 Frame lines, got {len(frames)}: {frames}")
         check(all(f.get("apiVersion") == API and f.get("kind") == "Frame" for f in frames),
               "Frame envelope is wrong")
+        check(all(isinstance(f.get("dpad"), list) for f in frames),
+              "every Frame must carry a dpad list")
+        check(all(not any(str(b).startswith("Dpad") for b in f.get("buttons", []))
+                  for f in frames),
+              "D-pad directions must not appear in buttons")
         check(frames[0].get("buttons") == ["South"], f"frame 0 buttons: {frames[0]}")
         check(frames[1].get("buttons") == [], f"frame 1 buttons: {frames[1]}")
-        check(frames[2].get("buttons") == ["East"], f"frame 2 buttons: {frames[2]}")
-        check(frames[3].get("buttons") == ["East"], f"frame 3 buttons: {frames[3]}")
-        check(abs(frame_axes(frames[3], "RightTrigger") - 128.0 / 255.0) < 0.001,
-              f"frame 3 RightTrigger: {frames[3]}")
-        check(abs(frame_axes(frames[4], "LeftStickX") - 0.5) < 0.001,
-              f"frame 4 LeftStickX: {frames[4]}")
-        check(abs(frame_axes(frames[4], "LeftStickY") - 0.5) < 0.001,
-              f"frame 4 LeftStickY (padrig -0.5 becomes OJD +0.5): {frames[4]}")
-        check(frames[5].get("buttons") == [] and
-              all(abs(v) < 1e-9 for v in frames[5].get("axes", {}).values()),
-              f"frame 5 neutral: {frames[5]}")
+        check(frames[2].get("dpad") == ["DpadUp"] and frames[2].get("buttons") == [],
+              f"frame 2 dpad: {frames[2]}")
+        check(frames[3].get("dpad") == [], f"frame 3 dpad: {frames[3]}")
+        check(frames[4].get("buttons") == ["East"], f"frame 4 buttons: {frames[4]}")
+        check(frames[5].get("buttons") == ["East"], f"frame 5 buttons: {frames[5]}")
+        check(abs(frame_axes(frames[5], "RightTrigger") - 128.0 / 255.0) < 0.001,
+              f"frame 5 RightTrigger: {frames[5]}")
+        check(abs(frame_axes(frames[6], "LeftStickX") - 0.5) < 0.001,
+              f"frame 6 LeftStickX: {frames[6]}")
+        check(abs(frame_axes(frames[6], "LeftStickY") - 0.5) < 0.001,
+              f"frame 6 LeftStickY (padrig -0.5 becomes OJD +0.5): {frames[6]}")
+        check(frames[7].get("buttons") == [] and frames[7].get("dpad") == [] and
+              all(abs(v) < 1e-9 for v in frames[7].get("axes", {}).values()),
+              f"frame 7 neutral: {frames[7]}")
 
         # KeepAlive must have bridged the 2.5 s gap with no gap near OJD's 2 s idle limit.
         times = run.get("feed_line_times", [])

@@ -213,11 +213,20 @@ void padrig_ojd_hmac_sha256_hex(const uint8_t *key, size_t key_len, const uint8_
 
 /* Frame serialization. */
 
-static const char *const kOjdButtonNames[PADRIG_BUTTON_COUNT] = {
+/* D-pad directions are a separate field in an OJD Frame; the other controls
+ * are buttons. The D-pad entries line up with the first four button bits. */
+static const char *const kOjdDpadNames[] = {
     "DpadUp",         /* PADRIG_BUTTON_DPAD_UP */
     "DpadDown",       /* PADRIG_BUTTON_DPAD_DOWN */
     "DpadLeft",       /* PADRIG_BUTTON_DPAD_LEFT */
-    "DpadRight",      /* PADRIG_BUTTON_DPAD_RIGHT */
+    "DpadRight"       /* PADRIG_BUTTON_DPAD_RIGHT */
+};
+
+static const char *const kOjdButtonNames[PADRIG_BUTTON_COUNT] = {
+    NULL,             /* PADRIG_BUTTON_DPAD_UP */
+    NULL,             /* PADRIG_BUTTON_DPAD_DOWN */
+    NULL,             /* PADRIG_BUTTON_DPAD_LEFT */
+    NULL,             /* PADRIG_BUTTON_DPAD_RIGHT */
     "Start",          /* PADRIG_BUTTON_START */
     "Back",           /* PADRIG_BUTTON_BACK */
     "LeftStickClick", /* PADRIG_BUTTON_L3 */
@@ -262,9 +271,19 @@ int padrig_ojd_format_frame(const padrig_device_t *device, char *buf, size_t cap
         return -1;
     int first = 1;
     for (int i = 0; i < PADRIG_BUTTON_COUNT; ++i) {
+        const char *name = kOjdButtonNames[i];
+        if (!name) continue;
         padrig_button_t button = (padrig_button_t)i;
         if (!(s->buttons & padrig_button_bit(button))) continue;
-        if (append_text(buf, cap, &used, "%s\"%s\"", first ? "" : ",", kOjdButtonNames[i]) != 0)
+        if (append_text(buf, cap, &used, "%s\"%s\"", first ? "" : ",", name) != 0)
+            return -1;
+        first = 0;
+    }
+    if (append_text(buf, cap, &used, "],\"dpad\":[") != 0) return -1;
+    first = 1;
+    for (size_t i = 0; i < sizeof(kOjdDpadNames) / sizeof(kOjdDpadNames[0]); ++i) {
+        if (!(s->buttons & padrig_button_bit((padrig_button_t)i))) continue;
+        if (append_text(buf, cap, &used, "%s\"%s\"", first ? "" : ",", kOjdDpadNames[i]) != 0)
             return -1;
         first = 0;
     }
