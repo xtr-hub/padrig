@@ -134,9 +134,10 @@ test: $(CLI_BIN) $(TEST_BIN)
 	./$(CLI_BIN) play --scenario examples/synthetic_gates.jsonl --backend jsonl --quiet > /dev/null
 	@if command -v python3 >/dev/null 2>&1 && python3 -c 'pass' >/dev/null 2>&1; then \
 		python3 scripts/timeline_replay.py --scenario examples/synthetic_gates.jsonl --check; \
+		python3 tests/test_timeline_replay.py; \
 		if [ -n "$(OJD_PY_TEST)" ]; then python3 $(OJD_PY_TEST) ./$(CLI_BIN); fi; \
 	else \
-		echo "test: python3 unavailable, skipping timeline check and ojd endpoint tests"; \
+		echo "test: python3 unavailable, skipping timeline tests and ojd endpoint tests"; \
 	fi
 	@if command -v python3 >/dev/null 2>&1 && python3 -c 'pass' >/dev/null 2>&1; then \
 		PYTHONPATH=bindings/python PADRIG_BIN="$(PADRIG_BIN_ABS)" \
