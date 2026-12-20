@@ -9,11 +9,13 @@ INCLUDEDIR ?= $(PREFIX)/include
 PKGCONFIGDIR ?= $(LIBDIR)/pkgconfig
 UNAME_S := $(shell uname -s)
 
-CPPFLAGS += -Iinclude -DPADRIG_VERSION='"$(VERSION)"'
+# Mandatory flags use override so a command-line CFLAGS/LDLIBS cannot drop them
+# (which would lose -std=c99, the warning set, -fPIC, or the platform libs).
+override CPPFLAGS += -Iinclude -DPADRIG_VERSION='"$(VERSION)"'
 CFLAGS ?= -O2
-CFLAGS += -std=c99 -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion -fPIC
+override CFLAGS += -std=c99 -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion -fPIC
 LDLIBS ?=
-LDLIBS += -lm
+override LDLIBS += -lm
 
 BUILD_DIR := build
 OBJ_DIR := $(BUILD_DIR)/obj
@@ -40,7 +42,9 @@ TEST_SRCS := tests/test_padrig.c
 # MinGW toolchains report MINGW64_NT; Git's MSYS environment reports MSYS_NT.
 ifneq (,$(or $(findstring MINGW,$(UNAME_S)),$(findstring MSYS,$(UNAME_S))))
   # MinGW: Winsock for udp/inject, winmm for playback pacing, SetupAPI for vigem.
-  LDLIBS += -lws2_32 -lwinmm -lsetupapi
+  override LDLIBS += -lws2_32 -lwinmm -lsetupapi
+  # wmain entry (UTF-8 argv) needs the unicode CRT startup; CLI only, not tests.
+  CLI_LDFLAGS := -municode
   PKG_LIBS := -lws2_32 -lwinmm -lsetupapi -lm
   LIB_SRCS += src/backends/backend_vigem.c
   # MinGW ld appends .exe to extensionless outputs; name it so make sees the file.
@@ -49,13 +53,14 @@ ifneq (,$(or $(findstring MINGW,$(UNAME_S)),$(findstring MSYS,$(UNAME_S))))
   PADRIG_BIN_ABS := $(shell cygpath -m "$(CURDIR)")/$(BUILD_DIR)/padrig$(EXEEXT)
   OJD_PY_TEST :=
 else
-  CFLAGS += -pthread
-  LDLIBS += -pthread
+  override CFLAGS += -pthread
+  override LDLIBS += -pthread
+  CLI_LDFLAGS :=
   PADRIG_BIN_ABS := $(CURDIR)/$(BUILD_DIR)/padrig
   OJD_PY_TEST := tests/test_ojd_backend.py
   ifeq ($(UNAME_S),Darwin)
-    CFLAGS += -DPADRIG_WITH_IOHID=1 -fblocks
-    LDLIBS += -framework IOKit -framework CoreFoundation
+    override CFLAGS += -DPADRIG_WITH_IOHID=1 -fblocks
+    override LDLIBS += -framework IOKit -framework CoreFoundation
     PKG_LIBS := -pthread -lm -framework IOKit -framework CoreFoundation
   else
     PKG_LIBS := -pthread -lm
@@ -68,6 +73,12 @@ TEST_OBJS := $(patsubst tests/%.c,$(OBJ_DIR)/tests/%.o,$(TEST_SRCS))
 CLI_BIN := $(BUILD_DIR)/padrig$(EXEEXT)
 TEST_BIN := $(BUILD_DIR)/test_padrig$(EXEEXT)
 
+# Rebuild objects when the Makefile changes (VERSION, flags); .d files track
+# headers only. Delete partial targets on error so a failed compile cannot leave
+# a truncated .o that looks up to date.
+.DELETE_ON_ERROR:
+$(LIB_OBJS) $(CLI_OBJS) $(TEST_OBJS): Makefile
+
 .PHONY: all lib test test-install test-packages clean install uninstall FORCE
 
 all: $(CLI_BIN) $(STATIC_LIB) $(PC_FILE)
@@ -76,7 +87,7 @@ lib: $(STATIC_LIB) $(PC_FILE)
 
 $(CLI_BIN): $(CLI_OBJS) $(STATIC_LIB)
 	@mkdir -p $(dir $@)
-	$(CC) $(LDFLAGS) -o $@ $(CLI_OBJS) $(STATIC_LIB) $(LDLIBS)
+	$(CC) $(LDFLAGS) $(CLI_LDFLAGS) -o $@ $(CLI_OBJS) $(STATIC_LIB) $(LDLIBS)
 
 # Link everything against the same static archive that `make install` ships.
 $(STATIC_LIB): $(LIB_OBJS)

@@ -4,6 +4,8 @@
 #endif
 #include "padrig/padrig.h"
 #include "../backends/backend_ojd.h"
+#include "../core/padrig_file.h"
+#include "../core/padrig_str.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -65,7 +67,7 @@ static void usage(FILE *out) {
         "  scenario N times and --loop repeats it until SIGINT/SIGTERM (Ctrl-C),\n"
         "  then closes the backend cleanly. Later passes continue timestamps from\n"
         "  the previous pass and start from a neutral device. --loop requires a\n"
-        "  scenario with a positive duration.\n"
+        "  scenario spanning at least a microsecond.\n"
         "\n"
         "Automated assertions (expect):\n"
         "  Compares the canonical jsonl backend output for a scenario against an\n"
@@ -103,7 +105,7 @@ static int64_t monotonic_ns(void) {
     return sec * 1000000000LL + rem * 1000000000LL / freq.QuadPart;
 #else
     struct timespec now;
-    clock_gettime(CLOCK_MONOTONIC, &now);
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return 0;
     return (int64_t)now.tv_sec * 1000000000LL + (int64_t)now.tv_nsec;
 #endif
 }
@@ -188,7 +190,7 @@ static long padrig_getline(char **line, size_t *cap, FILE *fp) {
 #endif
 
 static char *read_remap_file(const char *path, char *err, size_t errcap) {
-    FILE *fp = fopen(path, "r");
+    FILE *fp = padrig_fopen(path, "r");
     if (!fp) {
         snprintf(err, errcap, "cannot open %s: %s", path, strerror(errno));
         return NULL;
@@ -205,13 +207,13 @@ static char *read_remap_file(const char *path, char *err, size_t errcap) {
     char *line = NULL;
     size_t linecap = 0;
     int failed = 0;
-    const char *fail_msg = "cannot read %s";
+    const char *fail_msg = "cannot read";
     errno = 0;
     long nread;
     while ((nread = getline(&line, &linecap, fp)) >= 0) {
         if (memchr(line, '\0', (size_t)nread) != NULL) {
             failed = 1;
-            fail_msg = "embedded NUL byte in %s";
+            fail_msg = "embedded NUL byte in";
             break;
         }
         char *hash = strchr(line, '#');
@@ -227,6 +229,7 @@ static char *read_remap_file(const char *path, char *err, size_t errcap) {
             char *grown = realloc(buf, cap);
             if (!grown) {
                 failed = 1;
+                fail_msg = "out of memory reading";
                 break;
             }
             buf = grown;
@@ -236,12 +239,17 @@ static char *read_remap_file(const char *path, char *err, size_t errcap) {
         len += n;
         buf[len] = '\0';
     }
-    if (ferror(fp) || errno == ENOMEM) failed = 1;
+    if (errno == ENOMEM) {
+        failed = 1;
+        fail_msg = "out of memory reading";
+    } else if (ferror(fp)) {
+        failed = 1;
+    }
     free(line);
     fclose(fp);
     if (failed) {
         free(buf);
-        snprintf(err, errcap, fail_msg, path);
+        snprintf(err, errcap, "%s %s", fail_msg, path);
         return NULL;
     }
     return buf;
@@ -384,7 +392,7 @@ static int run_playback(padrig_backend_t *backend, const char *backend_spec,
             if (g_stop_signal) break;
             padrig_event_t mapped = sc->events[i];
             if (remap && !padrig_remap_apply_event(remap, &mapped)) {
-                fprintf(stderr, "padrig: remap failed at t=%.3fs (event #%zu)\n",
+                fprintf(stderr, "padrig: remap failed at t=%gs (event #%zu)\n",
                         base + mapped.time_s, i + 1);
                 rc = 1;
                 break;
@@ -400,7 +408,7 @@ static int run_playback(padrig_backend_t *backend, const char *backend_spec,
                 if (sleep_until(start_ns, ev->time_s / opts->speed) != 0) {
                     if (!g_stop_signal) {
                         fprintf(stderr,
-                                "padrig: realtime delay is out of range at t=%.3fs (event #%zu)\n",
+                                "padrig: realtime delay is out of range at t=%gs (event #%zu)\n",
                                 ev->time_s, i + 1);
                         rc = 1;
                     }
@@ -436,7 +444,7 @@ static int run_playback(padrig_backend_t *backend, const char *backend_spec,
             }
             processed++;
             if (brc != 0) {
-                fprintf(stderr, "padrig: backend \"%s\" failed at t=%.3fs (event #%zu)\n",
+                fprintf(stderr, "padrig: backend \"%s\" failed at t=%gs (event #%zu)\n",
                         backend_spec, ev->time_s, i + 1);
                 rc = 1;
                 break;
@@ -481,13 +489,26 @@ static int run_playback(padrig_backend_t *backend, const char *backend_spec,
     return stop_sig ? 128 + stop_sig : 0;
 }
 
+/* An unrecognized backend name is a usage error (exit 2); a known name that
+ * fails to open is a runtime/resource error (exit 1). */
+static int backend_name_known(const char *spec) {
+    if (!spec) return 0;
+    const char *colon = strchr(spec, ':');
+    size_t n = colon ? (size_t)(colon - spec) : strlen(spec);
+    for (size_t i = 0; i < padrig_backend_count(); ++i) {
+        const padrig_backend_info_t *info = padrig_backend_info(i);
+        if (strlen(info->name) == n && strncmp(info->name, spec, n) == 0) return 1;
+    }
+    return 0;
+}
+
 static int play_loaded(const padrig_scenario_t *sc, const char *backend_spec,
                        const padrig_remap_t *remap, const play_options_t *opts) {
     char err[512];
     padrig_backend_t *backend = padrig_backend_open(backend_spec, err, sizeof(err));
     if (!backend) {
         fprintf(stderr, "padrig: %s\n", err);
-        return 1;
+        return backend_name_known(backend_spec) ? 1 : 2;
     }
     return run_playback(backend, backend_spec, sc, remap, opts);
 }
@@ -554,10 +575,15 @@ static int cmd_play(int argc, char **argv) {
         fprintf(stderr, "padrig: %s\n", err);
         return 1;
     }
-    if (opts.loop && !scenario_has_duration(&sc)) {
-        fprintf(stderr, "padrig: --loop requires a scenario with a positive duration\n");
-        padrig_scenario_free(&sc);
-        return 2;
+    if (opts.loop) {
+        double dur = scenario_has_duration(&sc) ? sc.events[sc.count - 1].time_s : 0.0;
+        /* Below a microsecond the pacing target rounds to the start and the loop
+         * busy-spins even with --realtime/--speed; require a meaningful span. */
+        if (dur < 1e-6) {
+            fprintf(stderr, "padrig: --loop requires a scenario spanning at least a microsecond\n");
+            padrig_scenario_free(&sc);
+            return 2;
+        }
     }
     int rc = play_loaded(&sc, backend_spec, has_remap ? &remap : NULL, &opts);
     padrig_scenario_free(&sc);
@@ -711,7 +737,7 @@ static int cmd_remap(int argc, char **argv) {
     const char *dest = to_stdout ? "stdout" : output;
     FILE *fp = stdout;
     if (!to_stdout) {
-        fp = fopen(output, "wb");
+        fp = padrig_fopen(output, "wb");
         if (!fp) {
             fprintf(stderr, "padrig: cannot open %s for writing: %s\n", output, strerror(errno));
             padrig_scenario_free(&sc);
@@ -746,7 +772,7 @@ static int cmd_remap(int argc, char **argv) {
 }
 
 static char *read_entire_file(const char *path, size_t *out_len, char *err, size_t errcap) {
-    FILE *fp = fopen(path, "rb");
+    FILE *fp = padrig_fopen(path, "rb");
     if (!fp) {
         snprintf(err, errcap, "cannot open %s: %s", path, strerror(errno));
         return NULL;
@@ -817,7 +843,11 @@ static void print_snapshot_line(FILE *out, const char *label, const char *line,
     const size_t max = 240;
     fprintf(out, "  %-8s ", label);
     size_t show = len < max ? len : max;
-    if (line && show > 0) fwrite(line, 1, show, out);
+    if (line && show > 0) {
+        char safe[240 * 4 + 1];
+        padrig_escape_n(line, show, safe, sizeof(safe));
+        fputs(safe, out);
+    }
     if (len > show) fprintf(out, "... (%zu bytes total)", len);
     fputc('\n', out);
 }
@@ -915,7 +945,7 @@ static int cmd_expect(int argc, char **argv) {
     }
 
     if (update) {
-        FILE *fp = fopen(expected_path, "wb");
+        FILE *fp = padrig_fopen(expected_path, "wb");
         if (!fp) {
             fprintf(stderr, "padrig: cannot open %s for writing: %s\n", expected_path,
                     strerror(errno));
@@ -955,7 +985,7 @@ static int cmd_expect(int argc, char **argv) {
 }
 
 static int file_exists(const char *path) {
-    FILE *fp = fopen(path, "r");
+    FILE *fp = padrig_fopen(path, "r");
     if (!fp) return 0;
     fclose(fp);
     return 1;
@@ -1007,7 +1037,46 @@ static int cmd_doctor(void) {
     return 0;
 }
 
-int main(int argc, char **argv) {
+/* Info commands take no arguments; a stray flag is a usage error, not silence. */
+static int info_extra_args(int argc, char **argv, const char *cmd) {
+    if (argc > 2) {
+        fprintf(stderr, "padrig: %s: unknown argument \"%s\"\n", cmd, argv[2]);
+        return 2;
+    }
+    return 0;
+}
+
+static int padrig_main(int argc, char **argv);
+
+#ifdef _WIN32
+/* Convert the wide argv to UTF-8 so non-ASCII paths and backend specs survive;
+ * the body works in UTF-8 on every platform. Linked with -municode (Makefile). */
+static char *wide_to_utf8(const wchar_t *w) {
+    int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
+    if (n <= 0) return NULL;
+    char *s = malloc((size_t)n);
+    if (s) WideCharToMultiByte(CP_UTF8, 0, w, -1, s, n, NULL, NULL);
+    return s;
+}
+int wmain(int argc, wchar_t **wargv) {
+    char **argv = calloc((size_t)argc + 1, sizeof(*argv));
+    if (!argv) return 1;
+    int rc = 1, i;
+    for (i = 0; i < argc; ++i) {
+        argv[i] = wide_to_utf8(wargv[i]);
+        if (!argv[i]) goto done;
+    }
+    rc = padrig_main(argc, argv);
+done:
+    for (int j = 0; j < i; ++j) free(argv[j]);
+    free(argv);
+    return rc;
+}
+#else
+int main(int argc, char **argv) { return padrig_main(argc, argv); }
+#endif
+
+static int padrig_main(int argc, char **argv) {
 #ifdef _WIN32
     /* MSVCRT text mode would turn wire \n into \r\n; keep output byte-exact. */
     _setmode(_fileno(stdout), _O_BINARY);
@@ -1018,18 +1087,28 @@ int main(int argc, char **argv) {
         return 2;
     }
     const char *cmd = argv[1];
-    if (strcmp(cmd, "backends") == 0) return cmd_backends();
+    if (strcmp(cmd, "backends") == 0) {
+        int rc = info_extra_args(argc, argv, cmd);
+        return rc ? rc : cmd_backends();
+    }
     if (strcmp(cmd, "validate") == 0) return cmd_validate(argc - 2, argv + 2);
     if (strcmp(cmd, "remap") == 0) return cmd_remap(argc - 2, argv + 2);
     if (strcmp(cmd, "expect") == 0) return cmd_expect(argc - 2, argv + 2);
     if (strcmp(cmd, "play") == 0) return cmd_play(argc - 2, argv + 2);
     if (strcmp(cmd, "demo") == 0) return cmd_demo(argc - 2, argv + 2);
-    if (strcmp(cmd, "doctor") == 0) return cmd_doctor();
+    if (strcmp(cmd, "doctor") == 0) {
+        int rc = info_extra_args(argc, argv, cmd);
+        return rc ? rc : cmd_doctor();
+    }
     if (strcmp(cmd, "version") == 0 || strcmp(cmd, "--version") == 0) {
+        int rc = info_extra_args(argc, argv, cmd);
+        if (rc) return rc;
         printf("padrig %s\n", PADRIG_VERSION);
         return 0;
     }
     if (strcmp(cmd, "help") == 0 || strcmp(cmd, "--help") == 0 || strcmp(cmd, "-h") == 0) {
+        int rc = info_extra_args(argc, argv, cmd);
+        if (rc) return rc;
         usage(stdout);
         return 0;
     }
