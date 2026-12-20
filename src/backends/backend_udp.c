@@ -36,7 +36,7 @@ static int udp_send(void *vctx, double time_s, const padrig_device_t *device, in
         return -1;
     }
     for (;;) {
-        int sent = send(ctx->fd, buf, n, 0);
+        int sent = (int)send(ctx->fd, buf, n, 0);
         if (sent < 0 && padrig_socket_error() == PADRIG_SOCKET_EINTR) continue;
         if (sent != n) {
             fprintf(stderr, "udp: send failed: %s\n",
@@ -109,8 +109,10 @@ padrig_backend_t *padrig_backend_udp_open(const char *target, char *err, size_t 
         snprintf(port, sizeof(port), "%s", colon + 1);
     }
 
+    char errbuf[64];
     if (padrig_socket_startup() != 0) {
-        if (err && errcap) snprintf(err, errcap, "udp: socket startup failed");
+        if (err && errcap) snprintf(err, errcap, "udp: socket startup failed: %s",
+                                    padrig_socket_strerror(padrig_socket_error(), errbuf, sizeof(errbuf)));
         return NULL;
     }
     struct addrinfo hints;
@@ -129,7 +131,6 @@ padrig_backend_t *padrig_backend_udp_open(const char *target, char *err, size_t 
     }
     padrig_socket_t fd = PADRIG_SOCKET_INVALID;
     int saved_errno = 0;
-    char errbuf[64];
     for (struct addrinfo *ai = res; ai; ai = ai->ai_next) {
         fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
         if (fd == PADRIG_SOCKET_INVALID) { saved_errno = padrig_socket_error(); continue; }

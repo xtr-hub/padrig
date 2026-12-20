@@ -50,7 +50,7 @@ static int inject_write(void *vctx, double time_s, const padrig_device_t *device
     buf[n++] = '\n';
     size_t off = 0;
     while (off < (size_t)n) {
-        int w = send(ctx->fd, buf + off, (int)((size_t)n - off), PADRIG_INJECT_SEND_FLAGS);
+        int w = (int)send(ctx->fd, buf + off, (int)((size_t)n - off), PADRIG_INJECT_SEND_FLAGS);
         if (w < 0) {
             if (padrig_socket_error() == PADRIG_SOCKET_EINTR) continue;
             fprintf(stderr, "inject: write failed: %s\n",
@@ -103,7 +103,9 @@ padrig_backend_t *padrig_backend_inject_open(const char *target, char *err, size
     snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", target);
 
     if (padrig_socket_startup() != 0) {
-        if (err && errcap) snprintf(err, errcap, "inject: socket startup failed");
+        char errbuf[64];
+        if (err && errcap) snprintf(err, errcap, "inject: socket startup failed: %s",
+                                    padrig_socket_strerror(padrig_socket_error(), errbuf, sizeof(errbuf)));
         return NULL;
     }
     padrig_socket_t fd = socket(AF_UNIX, SOCK_STREAM, 0);

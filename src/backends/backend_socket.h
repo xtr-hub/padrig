@@ -33,7 +33,13 @@ static inline int padrig_socket_error(void) {
 }
 
 static inline const char *padrig_socket_strerror(int code, char *buf, size_t cap) {
-    snprintf(buf, cap, "winsock error %d", code);
+    DWORD n = FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+                             NULL, (DWORD)code, 0, buf, (DWORD)cap, NULL);
+    if (n == 0) {
+        snprintf(buf, cap, "winsock error %d", code);
+    } else {
+        while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r')) buf[--n] = '\0';
+    }
     return buf;
 }
 
