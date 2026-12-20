@@ -121,14 +121,20 @@ test: $(CLI_BIN) $(TEST_BIN)
 	@if command -v python3 >/dev/null 2>&1 && python3 -c 'pass' >/dev/null 2>&1; then \
 		python3 scripts/timeline_replay.py --scenario examples/synthetic_gates.jsonl --check; \
 		if [ -n "$(OJD_PY_TEST)" ]; then python3 $(OJD_PY_TEST) ./$(CLI_BIN); fi; \
+	else \
+		echo "test: python3 unavailable, skipping timeline check and ojd endpoint tests"; \
 	fi
 	@if command -v python3 >/dev/null 2>&1 && python3 -c 'pass' >/dev/null 2>&1; then \
 		PYTHONPATH=bindings/python PADRIG_BIN="$(PADRIG_BIN_ABS)" \
 			python3 -m unittest discover -s bindings/python/tests -q; \
+	else \
+		echo "test: python3 unavailable, skipping Python binding tests"; \
 	fi
 	@if command -v node >/dev/null 2>&1; then \
 		PADRIG_BIN="$(PADRIG_BIN_ABS)" \
 			node --test bindings/node/test/*.test.js; \
+	else \
+		echo "test: node unavailable, skipping Node binding tests"; \
 	fi
 
 test-install:

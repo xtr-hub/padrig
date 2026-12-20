@@ -32,6 +32,8 @@ SetupAPI for vigem bus discovery; no pthreads are needed.
 and `padrig.pc`. The Python and Node bindings find the binary through
 `PADRIG_BIN` or PATH, like on other platforms. Point `PADRIG_BIN` at
 `build/padrig.exe`; the bindings use the path verbatim and do not append `.exe`.
+In Git Bash/MSYS2, set `MSYS2_ARG_CONV_EXCL="DESTDIR;PREFIX"` (or pass a
+Windows-style path) so MSYS does not rewrite the install prefix.
 
 ## Virtual gamepad with vigem
 

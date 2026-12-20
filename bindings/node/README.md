@@ -15,6 +15,9 @@ npm install padrig
 export PADRIG_BIN="$PWD/build/padrig"
 ```
 
+On Windows in Git Bash/MSYS2, `$PWD` is an MSYS path that native Node cannot
+resolve; convert it with `export PADRIG_BIN="$(cygpath -m "$PWD/build/padrig.exe")"`.
+
 From this checkout, install with `npm install ./bindings/node` instead.
 
 The binding chooses its executable in this order: the `binary` option, then
@@ -60,7 +63,8 @@ demoTimeline().catch((err) => {
 
 `runAsync` and the `*Async` helpers resolve only after the process exits; use
 `spawn` for long-running processes and call `child.kill('SIGINT')` when
-finished.
+finished. On Windows `kill()` force-terminates the child instead of delivering
+a console Ctrl-C, so the graceful exit-130 shutdown is a POSIX behavior.
 
 ```js
 function startLoop() {
@@ -85,11 +89,15 @@ missing, while `spawn` emits an `'error'` event on the child.
 
 The child inherits the parent environment or the custom `options.env` you
 pass. Pin `PADRIG_BIN` to an absolute path in CI. See
-[`docs/security.md`](https://github.com/xtr-hub/padrig/blob/main/docs/security.md) and
-[`docs/linux.md`](https://github.com/xtr-hub/padrig/blob/main/docs/linux.md).
+[`docs/security.md`](https://github.com/xtr-hub/padrig/blob/main/docs/security.md),
+[`docs/linux.md`](https://github.com/xtr-hub/padrig/blob/main/docs/linux.md), and
+[`docs/windows.md`](https://github.com/xtr-hub/padrig/blob/main/docs/windows.md).
 
 Run the tests with:
 
 ```sh
 PADRIG_BIN="$PWD/build/padrig" node --test bindings/node/test/*.test.js
 ```
+
+On Windows in Git Bash/MSYS2, set
+`PADRIG_BIN="$(cygpath -m "$PWD/build/padrig.exe")"` for the same command.

@@ -14,6 +14,9 @@ pip install padrig
 export PADRIG_BIN="$PWD/build/padrig"   # or put padrig on PATH
 ```
 
+On Windows in Git Bash/MSYS2, `$PWD` is an MSYS path that native Python cannot
+resolve; convert it with `export PADRIG_BIN="$(cygpath -m "$PWD/build/padrig.exe")"`.
+
 From this checkout, install with `pip install ./bindings/python` instead.
 
 The binding chooses its executable in this order: an explicit
@@ -69,16 +72,20 @@ returns the CLI version line, for example `padrig 0.1.0`; `popen()` returns a
 Missing binaries raise `PadrigNotFoundError`.
 
 The child inherits environment variables such as `PADRIG_OJD_TOKEN`; errors
-include the command's stdout and stderr. For a long-running `play --loop`
-process, keep the `Popen` handle and send it `SIGINT` when the test ends; OJD
-must be configured for the ojd backend.
+include the command's stdout and stderr. Passing `env=` to `popen()` replaces
+the whole environment, so copy `os.environ` first to keep those variables. For
+a long-running `play --loop` process, keep the `Popen` handle and send it
+`SIGINT` when the test ends; OJD must be configured for the ojd backend. On
+Windows `send_signal(SIGINT)` does not reach a console-less child, so the
+graceful exit-130 shutdown is a POSIX behavior.
 
 ## Security notes
 
 The wrapper invokes the CLI with argv arrays. Pin `PADRIG_BIN` to an absolute
 path in CI to avoid `PATH` shadowing. See
-[`docs/security.md`](https://github.com/xtr-hub/padrig/blob/main/docs/security.md) and
-[`docs/linux.md`](https://github.com/xtr-hub/padrig/blob/main/docs/linux.md).
+[`docs/security.md`](https://github.com/xtr-hub/padrig/blob/main/docs/security.md),
+[`docs/linux.md`](https://github.com/xtr-hub/padrig/blob/main/docs/linux.md), and
+[`docs/windows.md`](https://github.com/xtr-hub/padrig/blob/main/docs/windows.md).
 
 Run the binding tests with:
 
@@ -86,3 +93,6 @@ Run the binding tests with:
 PADRIG_BIN="$PWD/build/padrig" PYTHONPATH=bindings/python \
   python3 -m unittest discover -s bindings/python/tests -q
 ```
+
+On Windows in Git Bash/MSYS2, set
+`PADRIG_BIN="$(cygpath -m "$PWD/build/padrig.exe")"` for the same command.

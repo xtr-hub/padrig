@@ -170,12 +170,14 @@ def main(argv=None):
 
     if args.out == "-":
         out = sys.stdout
+        if hasattr(out, "reconfigure"):
+            out.reconfigure(newline="\n")  # keep wire bytes LF on Windows too
         close_out = False
     else:
         out_dir = os.path.dirname(os.path.abspath(args.out))
         if out_dir and not os.path.isdir(out_dir):
             die("output directory does not exist: " + out_dir)
-        out = open(args.out, "w", encoding="utf-8")
+        out = open(args.out, "w", encoding="utf-8", newline="\n")
         close_out = True
 
     try:
