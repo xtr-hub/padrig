@@ -29,3 +29,37 @@ jobs:
           make test-packages
       - name: Check examples
         run: ./scripts/check-examples.sh
+
+  build-test-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            make
+            pkg-config
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-python
+            mingw-w64-x86_64-python-pip
+            mingw-w64-x86_64-python-setuptools
+            mingw-w64-x86_64-python-wheel
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Build and test
+        run: |
+          export CC=gcc
+          make clean && make
+          make test
+          make test-install
+          make test-packages
+      - name: Check examples
+        run: |
+          export CC=gcc
+          ./scripts/check-examples.sh
