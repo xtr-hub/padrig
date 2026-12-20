@@ -176,8 +176,8 @@ The CLI is the stable interface. Invoke it with an argv array and read its
 exit code:
 
 - 0: success
-- 1: validation/runtime failure, or an `expect` snapshot mismatch
-- 2: bad command line or invalid options
+- 1: validation/runtime failure, a known backend that fails to open, or an `expect` snapshot mismatch
+- 2: bad command line, invalid options, or an unknown backend name
 
 Keep stdout clean with `--quiet` and use `--backend jsonl` when you want
 machine-readable wire output. For example, in Go:

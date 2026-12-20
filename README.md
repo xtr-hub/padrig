@@ -133,7 +133,7 @@ The CLI is designed to be easy to drive from a test runner or CI step:
   on stdout. `--repeat N` runs the whole scenario N times and `--loop` keeps
   going until `SIGINT`/`SIGTERM`, closing the backend cleanly. Repeated passes
   continue timestamps from the previous pass so dump output stays monotonic.
-  `--loop` requires a scenario with a positive final timestamp.
+  `--loop` requires a scenario spanning at least a microsecond.
 - `padrig remap` writes the mapped scenario itself, which is handy when another
   tool needs a fixed scenario variant.
 

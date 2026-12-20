@@ -36,7 +36,7 @@ When connected, the input ops above emit an update. On the first pass the CLI
 passes scenario timestamps unchanged to backend callbacks; `--realtime` controls
 pacing, and `--speed` scales it and turns on realtime pacing. `--repeat N` and
 `--loop` add a per-pass offset so timestamps continue forward. Each pass starts
-from a neutral device; `--loop` requires a positive final timestamp. See
+from a neutral device; `--loop` requires a scenario spanning at least a microsecond. See
 [`verification.md`](verification.md) for playback workflows.
 
 ### Button names
