@@ -763,19 +763,24 @@ static void test_ojd_crypto_and_frame(void) {
 static void test_ojd_config_errors(void) {
     char err[512];
     char saved_token[256];
+    char saved_token_file[256];
     char saved_name[256];
     char saved_socket[256];
     const char *old_token = getenv("PADRIG_OJD_TOKEN");
+    const char *old_token_file = getenv("PADRIG_OJD_TOKEN_FILE");
     const char *old_name = getenv("PADRIG_OJD_TOKEN_NAME");
     const char *old_socket = getenv("PADRIG_OJD_SOCKET");
     int had_token = old_token && strlen(old_token) < sizeof(saved_token);
+    int had_token_file = old_token_file && strlen(old_token_file) < sizeof(saved_token_file);
     int had_name = old_name && strlen(old_name) < sizeof(saved_name);
     int had_socket = old_socket && strlen(old_socket) < sizeof(saved_socket);
     if (had_token) snprintf(saved_token, sizeof(saved_token), "%s", old_token);
+    if (had_token_file) snprintf(saved_token_file, sizeof(saved_token_file), "%s", old_token_file);
     if (had_name) snprintf(saved_name, sizeof(saved_name), "%s", old_name);
     if (had_socket) snprintf(saved_socket, sizeof(saved_socket), "%s", old_socket);
 
     unsetenv("PADRIG_OJD_TOKEN");
+    unsetenv("PADRIG_OJD_TOKEN_FILE");
     unsetenv("PADRIG_OJD_TOKEN_NAME");
     unsetenv("PADRIG_OJD_SOCKET");
     CHECK(padrig_backend_open("ojd", err, sizeof(err)) == NULL);
@@ -801,7 +806,24 @@ static void test_ojd_config_errors(void) {
     CHECK(b != NULL);
     if (b) padrig_backend_close(b);
 
+    /* A 0600 token file (mkstemp's default mode) replaces the environment token. */
+    char token_path[256];
+    CHECK(make_temp_with("ojd_test_token\n", token_path, sizeof(token_path)) == 0);
+    unsetenv("PADRIG_OJD_TOKEN");
+    setenv("PADRIG_OJD_TOKEN_FILE", token_path, 1);
+    b = padrig_backend_open("ojd", err, sizeof(err));
+    CHECK(b != NULL);
+    if (b) padrig_backend_close(b);
+    unlink(token_path);
+
+    setenv("PADRIG_OJD_TOKEN_FILE", "/tmp/padrig_no_such_token_file", 1);
+    CHECK(padrig_backend_open("ojd", err, sizeof(err)) == NULL);
+    CHECK(strstr(err, "PADRIG_OJD_TOKEN_FILE") != NULL);
+    unsetenv("PADRIG_OJD_TOKEN_FILE");
+
     if (had_token) setenv("PADRIG_OJD_TOKEN", saved_token, 1); else unsetenv("PADRIG_OJD_TOKEN");
+    if (had_token_file) setenv("PADRIG_OJD_TOKEN_FILE", saved_token_file, 1);
+    else unsetenv("PADRIG_OJD_TOKEN_FILE");
     if (had_name) setenv("PADRIG_OJD_TOKEN_NAME", saved_name, 1); else unsetenv("PADRIG_OJD_TOKEN_NAME");
     if (had_socket) setenv("PADRIG_OJD_SOCKET", saved_socket, 1); else unsetenv("PADRIG_OJD_SOCKET");
 }

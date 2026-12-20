@@ -1,6 +1,7 @@
 /* backend_ojd.c: OpenJoystickDriver endpoint backend.
  * Talks to OJD's local socket (HMAC handshake, FeedRequest, Frame, KeepAlive).
- * Environment: PADRIG_OJD_TOKEN, PADRIG_OJD_TOKEN_NAME, PADRIG_OJD_SOCKET.
+ * Environment: PADRIG_OJD_TOKEN, PADRIG_OJD_TOKEN_FILE, PADRIG_OJD_TOKEN_NAME,
+ * PADRIG_OJD_SOCKET.
  * Spec: "ojd" or "ojd:<profile>".
  */
 #define _POSIX_C_SOURCE 200809L
@@ -32,6 +33,7 @@
 
 #define PADRIG_OJD_API "openjoystickdriver/v1alpha6"
 #define PADRIG_OJD_LINE_MAX 4096
+#define PADRIG_OJD_TOKEN_FILE_MAX 4096
 #define PADRIG_OJD_HANDSHAKE_TIMEOUT_MS 5000
 #define PADRIG_OJD_FEED_TIMEOUT_MS 4000
 #define PADRIG_OJD_SEND_TIMEOUT_MS 1000
@@ -417,6 +419,81 @@ static void set_err(char *err, size_t errcap, const char *fmt, ...) {
     va_start(ap, fmt);
     vsnprintf(err, errcap, fmt, ap);
     va_end(ap);
+}
+
+/* Reads a token from a user-owned regular file that group and others cannot
+ * access, trims trailing whitespace, hashes it, and wipes the buffer. */
+static int ojd_read_token_file(const char *path, uint8_t key[32], char *err, size_t errcap) {
+    char buf[PADRIG_OJD_TOKEN_FILE_MAX + 1];
+    int fd = open(path, O_RDONLY);
+    int rc = -1;
+    if (fd < 0) {
+        set_err(err, errcap, "ojd: cannot open PADRIG_OJD_TOKEN_FILE \"%s\": %s", path,
+                strerror(errno));
+        return -1;
+    }
+    (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
+    struct stat st;
+    if (fstat(fd, &st) != 0) {
+        set_err(err, errcap, "ojd: cannot stat PADRIG_OJD_TOKEN_FILE \"%s\": %s", path,
+                strerror(errno));
+        goto done;
+    }
+    if (!S_ISREG(st.st_mode)) {
+        set_err(err, errcap, "ojd: PADRIG_OJD_TOKEN_FILE \"%s\" is not a regular file", path);
+        goto done;
+    }
+    if (st.st_uid != geteuid()) {
+        set_err(err, errcap, "ojd: PADRIG_OJD_TOKEN_FILE \"%s\" is not owned by the current user",
+                path);
+        goto done;
+    }
+    if ((st.st_mode & (S_IRWXG | S_IRWXO)) != 0) {
+        set_err(err, errcap,
+                "ojd: PADRIG_OJD_TOKEN_FILE \"%s\" is accessible by group or others (chmod 600)",
+                path);
+        goto done;
+    }
+    size_t len = 0;
+    for (;;) {
+        if (len == sizeof(buf) - 1) {
+            char extra = 0;
+            ssize_t r = read(fd, &extra, 1);
+            if (r < 0 && errno == EINTR) continue;
+            if (r > 0) {
+                set_err(err, errcap, "ojd: PADRIG_OJD_TOKEN_FILE \"%s\" is too large", path);
+                goto done;
+            }
+            break;
+        }
+        ssize_t r = read(fd, buf + len, sizeof(buf) - 1 - len);
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            set_err(err, errcap, "ojd: cannot read PADRIG_OJD_TOKEN_FILE \"%s\": %s", path,
+                    strerror(errno));
+            goto done;
+        }
+        if (r == 0) break;
+        len += (size_t)r;
+    }
+    if (memchr(buf, '\0', len) != NULL) {
+        set_err(err, errcap, "ojd: PADRIG_OJD_TOKEN_FILE \"%s\" contains a NUL byte", path);
+        goto done;
+    }
+    while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r' || buf[len - 1] == ' ' ||
+                       buf[len - 1] == '\t')) {
+        len--;
+    }
+    if (len == 0) {
+        set_err(err, errcap, "ojd: PADRIG_OJD_TOKEN_FILE \"%s\" is empty", path);
+        goto done;
+    }
+    padrig_ojd_sha256((const uint8_t *)buf, len, key);
+    rc = 0;
+done:
+    wipe_bytes(buf, sizeof(buf));
+    close(fd);
+    return rc;
 }
 
 static int64_t monotonic_ms(void) {
@@ -874,14 +951,24 @@ padrig_backend_t *padrig_backend_ojd_open(const char *profile_arg, char *err, si
     snprintf(ctx->token_name, sizeof(ctx->token_name), "%s", token_name);
 
     const char *token = getenv("PADRIG_OJD_TOKEN");
-    if (!token || !*token) {
+    const char *token_file = getenv("PADRIG_OJD_TOKEN_FILE");
+    if (token && *token) {
+        padrig_ojd_sha256((const uint8_t *)token, strlen(token), ctx->token_key);
+    } else if (token_file && *token_file) {
+        if (ojd_read_token_file(token_file, ctx->token_key, err, errcap) != 0) {
+            wipe_bytes(ctx, sizeof(*ctx));
+            free(ctx);
+            return NULL;
+        }
+    } else {
         set_err(err, errcap,
-                "ojd: PADRIG_OJD_TOKEN is not set (run `ojd access grant --token padrig --scope "
-                "control --force` and export the token)");
+                "ojd: neither PADRIG_OJD_TOKEN nor PADRIG_OJD_TOKEN_FILE is set (run `ojd access "
+                "grant --token padrig --scope control --force`, then export the token or save it "
+                "in a 0600 file and set PADRIG_OJD_TOKEN_FILE)");
+        wipe_bytes(ctx, sizeof(*ctx));
         free(ctx);
         return NULL;
     }
-    padrig_ojd_sha256((const uint8_t *)token, strlen(token), ctx->token_key);
 
     if (ojd_resolve_socket(ctx, err, errcap) != 0) {
         wipe_bytes(ctx, sizeof(*ctx));

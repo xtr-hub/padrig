@@ -3,8 +3,9 @@
 
 No OpenJoystickDriver installation is needed: the test speaks the documented
 endpoint wire protocol over an AF_UNIX socket in a temporary directory. It
-checks the HMAC token proof, FeedRequest profile, Frame mapping, KeepAlive
-during a >2 s idle gap, clean disconnect, and rejected-token diagnostics.
+checks the HMAC token proof, FeedRequest profile, Frame mapping (buttons and
+dpad), KeepAlive during a >2 s idle gap, clean disconnect, token-file
+permissions, and rejected-token diagnostics.
 """
 import hashlib
 import hmac
@@ -246,7 +247,50 @@ def main():
         check(TOKEN not in proc_bad.stdout and TOKEN not in proc_bad.stderr,
               "test token leaked into output")
 
-        print("ojd backend test: fake endpoint handshake, frames, keepalive and errors passed")
+        # 3. Token from a 0600 file: no PADRIG_OJD_TOKEN in the environment.
+        token_file = os.path.join(tmpdir, "ojd-token")
+        with open(token_file, "w", encoding="utf-8") as handle:
+            handle.write(TOKEN + "\n")
+        os.chmod(token_file, 0o600)
+        sock_file = os.path.join(tmpdir, "ojd_file.sock")
+        file_endpoint = FakeEndpoint(sock_file, "GameControllerCompatible")
+        file_endpoint.start()
+        check(file_endpoint.ready.wait(5.0), "fake endpoint (token file) did not start")
+        env_file = os.environ.copy()
+        env_file.pop("PADRIG_OJD_TOKEN", None)
+        env_file["PADRIG_OJD_TOKEN_FILE"] = token_file
+        env_file["PADRIG_OJD_SOCKET"] = sock_file
+        env_file["PADRIG_OJD_TOKEN_NAME"] = "padrig"
+        proc_file = subprocess.run(
+            [padrig, "play", "--scenario", example, "--backend", "ojd", "--quiet"],
+            env=env_file, capture_output=True, text=True, timeout=20)
+        file_endpoint.join(timeout=5.0)
+        check(not file_endpoint.is_alive(), "fake endpoint (token file) did not finish")
+        check(file_endpoint.error is None,
+              f"fake endpoint (token file) error: {file_endpoint.error}")
+        check(proc_file.returncode == 0,
+              f"token file run failed rc={proc_file.returncode}: {proc_file.stderr}")
+        check(file_endpoint.result.get("hello", {}).get("tokenName") == "padrig",
+              "token file client never completed Hello")
+        check(TOKEN not in proc_file.stdout and TOKEN not in proc_file.stderr,
+              "token file value leaked into output")
+
+        # 4. Group-readable token file is refused before any socket connection.
+        os.chmod(token_file, 0o644)
+        env_perm = os.environ.copy()
+        env_perm.pop("PADRIG_OJD_TOKEN", None)
+        env_perm["PADRIG_OJD_TOKEN_FILE"] = token_file
+        proc_perm = subprocess.run(
+            [padrig, "play", "--scenario", example, "--backend", "ojd", "--quiet"],
+            env=env_perm, capture_output=True, text=True, timeout=20)
+        check(proc_perm.returncode != 0, "group-readable token file should fail")
+        check("chmod 600" in proc_perm.stderr,
+              f"missing permission diagnostic: {proc_perm.stderr!r}")
+        check(TOKEN not in proc_perm.stdout and TOKEN not in proc_perm.stderr,
+              "token file value leaked into output")
+
+        print("ojd backend test: fake endpoint handshake, frames, keepalive, token file "
+              "and errors passed")
         return 0
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
