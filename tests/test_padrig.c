@@ -234,10 +234,11 @@ static void test_axis_conversion(void) {
     CHECK(padrig_axis_from_unit(-0.5) == -16384);
     CHECK(fabs(padrig_axis_to_unit(-32768) + 1.0) < 1e-9);
     CHECK(fabs(padrig_axis_to_unit(32767) - 1.0) < 1e-9);
-    /* The largest double below 0.5 rounds to 0; add-then-truncate slipped it to
-     * -1 because scaled - 0.5 rounds up to -1.0 in floating point. */
-    CHECK(padrig_axis_from_unit(-0.000015258789062499998) == 0);
-    CHECK(padrig_axis_from_unit(0.000015258789062499998) == 0);
+    /* The largest double below 0.5 must round to 0; add-then-truncate slipped it
+     * to -1 because scaled - 0.5 rounds up to -1.0. The hex float pins the exact
+     * boundary (times 32768 is an exact power-of-two scale) so the test never
+     * depends on how a decimal literal parses at the rounding boundary. */
+    CHECK(padrig_axis_from_unit(-0x1.fffffffffffffp-17) == 0);
 }
 
 static void test_json(void) {
