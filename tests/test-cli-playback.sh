@@ -90,6 +90,14 @@ grep -q 'invalid --speed' "$tmp/stderr" || fail "infinite speed diagnostic"
 expect_rc 2 "$padrig" demo --backend null --speed 0 --quiet
 grep -q 'invalid --speed' "$tmp/stderr" || fail "zero speed diagnostic"
 
+# A forgotten or empty option value is a usage error, not "unknown argument".
+expect_rc 2 "$padrig" play --scenario
+grep -q 'missing value for --scenario' "$tmp/stderr" || fail "missing value diagnostic"
+expect_rc 2 "$padrig" play --scenario= --backend null --quiet
+grep -q 'empty value for --scenario' "$tmp/stderr" || fail "empty value diagnostic"
+expect_rc 2 "$padrig" play --scenario examples/press_a.jsonl --backend= --quiet
+grep -q 'empty value for --backend' "$tmp/stderr" || fail "empty backend diagnostic"
+
 # --loop needs a positive-duration scenario.
 printf '{"t":0,"op":"connect","index":0}\n{"t":0,"op":"neutral"}\n' >"$tmp/zero.jsonl"
 expect_rc 2 "$padrig" play --scenario "$tmp/zero.jsonl" --backend null --loop --quiet
@@ -120,6 +128,8 @@ elapsed = time.monotonic() - start
 if not (0.06 <= elapsed < 2.5):
     raise SystemExit(f"unexpected --speed pacing elapsed={elapsed:.3f}s")
 PY
+else
+    echo "test_cli_playback: python3 unavailable, skipping --speed pacing check"
 fi
 
 # MSYS kill cannot signal native Windows processes; the POSIX CI jobs cover it.

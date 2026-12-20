@@ -114,7 +114,7 @@ static int sleep_until(int64_t start_ns, double target_s) {
     if (target_s <= 0.0) return 0;
     if (!isfinite(target_s) || target_s > 9.0e9) return -1;
     double target_ns_d = (double)start_ns + target_s * 1e9;
-    if (!isfinite(target_ns_d) || target_ns_d > (double)INT64_MAX) return -1;
+    if (!isfinite(target_ns_d) || target_ns_d >= (double)INT64_MAX) return -1;
     int64_t target_ns = start_ns + (int64_t)(target_s * 1e9);
     for (;;) {
         if (g_stop_signal) break;
@@ -122,8 +122,9 @@ static int sleep_until(int64_t start_ns, double target_s) {
         if (now_ns >= target_ns) break;
         int64_t diff = target_ns - now_ns;
 #ifdef _WIN32
-        /* Chunked Sleep keeps Ctrl-C responsive even without timeBeginPeriod.
-         * Clamp in 64-bit first so a huge gap cannot wrap the DWORD cast. */
+        /* Chunked Sleep keeps Ctrl-C responsive: the CRT raises the signal on
+         * another thread, which does not interrupt Sleep. Clamp in 64-bit first
+         * so a huge gap cannot wrap the DWORD cast. */
         int64_t ms = diff / 1000000LL;
         if (ms > 50) ms = 50;
         if (ms < 1) ms = 1;
@@ -141,10 +142,23 @@ static int sleep_until(int64_t start_ns, double target_s) {
 static const char *opt_value(int argc, char **argv, int *i, const char *name) {
     const char *arg = argv[*i];
     size_t n = strlen(name);
-    if (strncmp(arg, name, n) == 0 && arg[n] == '=') return arg + n + 1;
+    if (strncmp(arg, name, n) == 0 && arg[n] == '=') {
+        if (arg[n + 1] == '\0') {
+            fprintf(stderr, "padrig: empty value for %s\n", name);
+            exit(2);
+        }
+        return arg + n + 1;
+    }
     if (strcmp(arg, name) == 0) {
-        if (*i + 1 >= argc) return NULL;
+        if (*i + 1 >= argc) {
+            fprintf(stderr, "padrig: missing value for %s\n", name);
+            exit(2);
+        }
         ++(*i);
+        if (argv[*i][0] == '\0') {
+            fprintf(stderr, "padrig: empty value for %s\n", name);
+            exit(2);
+        }
         return argv[*i];
     }
     return NULL;
@@ -159,7 +173,7 @@ static long padrig_getline(char **line, size_t *cap, FILE *fp) {
         if (len + 2 > *cap) {
             size_t ncap = *cap ? *cap * 2 : 128;
             char *grown = realloc(*line, ncap);
-            if (!grown) return -1;
+            if (!grown) { errno = ENOMEM; return -1; }
             *line = grown;
             *cap = ncap;
         }
@@ -191,6 +205,7 @@ static char *read_remap_file(const char *path, char *err, size_t errcap) {
     char *line = NULL;
     size_t linecap = 0;
     int failed = 0;
+    errno = 0;
     while (getline(&line, &linecap, fp) >= 0) {
         char *hash = strchr(line, '#');
         if (hash) *hash = '\0';
@@ -214,7 +229,7 @@ static char *read_remap_file(const char *path, char *err, size_t errcap) {
         len += n;
         buf[len] = '\0';
     }
-    if (ferror(fp)) failed = 1;
+    if (ferror(fp) || errno == ENOMEM) failed = 1;
     free(line);
     fclose(fp);
     if (failed) {
