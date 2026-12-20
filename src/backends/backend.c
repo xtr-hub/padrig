@@ -10,19 +10,17 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct {
-    const char *name;
-    const char *summary;
-    const char *spec_example;
-} backend_entry_t;
-
-static const backend_entry_t kBackends[] = {
+static const padrig_backend_info_t kBackends[] = {
     {"null",   "no-op sink (discard all events)",                         "null"},
     {"dump",   "human-readable trace to stdout or a file (dump[:path])",  "dump"},
     {"jsonl",  "wire JSON lines to stdout or a file (jsonl[:path])",      "jsonl"},
     {"udp",    "wire JSON datagrams to host:port (udp:127.0.0.1:9876)",   "udp:127.0.0.1:9876"},
     {"inject", "wire JSON lines to a UNIX stream socket (inject:/path)",  "inject:/tmp/padrig.sock"},
+#if defined(__APPLE__)
     {"ojd",    "macOS virtual gamepad via OpenJoystickDriver endpoint",   "ojd:game-controller-compatible"},
+#else
+    {"ojd",    "macOS virtual gamepad (macOS only; unavailable here)",    "ojd:game-controller-compatible"},
+#endif
 #ifdef _WIN32
     {"vigem",  "virtual Xbox 360 pad via the ViGEmBus driver",            "vigem"},
 #else
@@ -61,12 +59,8 @@ size_t padrig_backend_count(void) {
 }
 
 const padrig_backend_info_t *padrig_backend_info(size_t index) {
-    static padrig_backend_info_t info;
     if (index >= padrig_backend_count()) return NULL;
-    info.name = kBackends[index].name;
-    info.summary = kBackends[index].summary;
-    info.spec_example = kBackends[index].spec_example;
-    return &info;
+    return &kBackends[index];
 }
 
 padrig_backend_t *padrig_backend_open(const char *spec, char *err, size_t errcap) {
