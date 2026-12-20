@@ -9,6 +9,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "padrig_locale.h"
+#include "padrig_file.h"
+#include "padrig_str.h"
+
 #define PADRIG_LINE_MAX 4096
 
 static void set_error(char *err, size_t errcap, const char *fmt, ...) {
@@ -76,9 +80,12 @@ static const char *find_key(const char *line, const char *key) {
 static int get_number(const char *line, const char *key, double *out) {
     const char *p = find_key(line, key);
     if (!p) return 0;
+    padrig_clocale_t loc;
+    padrig_clocale_enter(&loc);
     errno = 0;
     char *end = NULL;
     double v = strtod(p, &end);
+    padrig_clocale_leave(&loc);
     if (end == p || errno == ERANGE || !isfinite(v)) return -1;
     /* Reject subnormals uniformly: glibc/musl flag ERANGE for them but mingw does
      * not, so without this the same file validates differently per platform. */
@@ -242,11 +249,15 @@ static bool parse_line(const char *line, int lineno, padrig_event_t *ev, char *e
                strcmp(op, "button") == 0) {
         char name[48];
         if (!get_string(line, "button", name, sizeof(name))) {
-            set_error(err, errcap, "line %d: \"%s\" needs string \"button\"", lineno, op);
+            char safe[64];
+            padrig_escape(op, safe, sizeof(safe));
+            set_error(err, errcap, "line %d: \"%s\" needs string \"button\"", lineno, safe);
             return false;
         }
         if (!padrig_button_from_name(name, &ev->button)) {
-            set_error(err, errcap, "line %d: unknown button \"%s\"", lineno, name);
+            char safe[96];
+            padrig_escape(name, safe, sizeof(safe));
+            set_error(err, errcap, "line %d: unknown button \"%s\"", lineno, safe);
             return false;
         }
         if (strcmp(op, "press") == 0) {
@@ -274,8 +285,10 @@ static bool parse_line(const char *line, int lineno, padrig_event_t *ev, char *e
                    strcmp(axis, "right") == 0) {
             ev->right = true;
         } else {
+            char safe[64];
+            padrig_escape(axis, safe, sizeof(safe));
             set_error(err, errcap, "line %d: unknown trigger axis \"%s\" (use LT or RT)", lineno,
-                      axis);
+                      safe);
             return false;
         }
         double value = 0.0;
@@ -300,8 +313,10 @@ static bool parse_line(const char *line, int lineno, padrig_event_t *ev, char *e
         } else if (strcmp(stick, "right") == 0 || strcmp(stick, "R") == 0) {
             ev->right = true;
         } else {
+            char safe[64];
+            padrig_escape(stick, safe, sizeof(safe));
             set_error(err, errcap, "line %d: unknown stick \"%s\" (use left or right)", lineno,
-                      stick);
+                      safe);
             return false;
         }
         if (get_number(line, "x", &ev->x) != 1 || get_number(line, "y", &ev->y) != 1) {
@@ -314,7 +329,9 @@ static bool parse_line(const char *line, int lineno, padrig_event_t *ev, char *e
         }
         ev->type = PADRIG_EVENT_STICK;
     } else {
-        set_error(err, errcap, "line %d: unknown op \"%s\"", lineno, op);
+        char safe[128];
+        padrig_escape(op, safe, sizeof(safe));
+        set_error(err, errcap, "line %d: unknown op \"%s\"", lineno, safe);
         return false;
     }
     return true;
@@ -326,7 +343,7 @@ bool padrig_scenario_load(const char *path, padrig_scenario_t *out, char *err, s
         return false;
     }
     memset(out, 0, sizeof(*out));
-    FILE *fp = fopen(path, "r");
+    FILE *fp = padrig_fopen(path, "r");
     if (!fp) {
         set_error(err, errcap, "cannot open %s: %s", path, strerror(errno));
         return false;
@@ -336,23 +353,33 @@ bool padrig_scenario_load(const char *path, padrig_scenario_t *out, char *err, s
     int lineno = 0;
     double last_time = -1.0;
     for (;;) {
-        memset(line, 0, sizeof(line));
-        if (!fgets(line, sizeof(line), fp)) break;
-        ++lineno;
-        size_t line_len = strlen(line);
-        /* fgets reads NUL bytes but strlen stops at the first one; an embedded
-         * NUL would smuggle content past the length cap and trailing checks. */
-        if (line_len == 0 || line[line_len - 1] != '\n') {
-            for (size_t i = line_len + 1; i < sizeof(line); i++) {
-                if (line[i]) {
-                    set_error(err, errcap, "line %d: embedded NUL byte", lineno);
-                    fclose(fp);
-                    padrig_scenario_free(out);
-                    return false;
-                }
-            }
+        /* Read byte-by-byte so the length is exact: fgets+strlen stops at the
+         * first NUL, which let pure-NUL files and a NUL at the buffer edge
+         * smuggle content past the cap. fgetc counts every byte read. */
+        size_t len = 0;
+        int c = EOF;
+        while (len + 1 < sizeof(line) && (c = fgetc(fp)) != EOF) {
+            line[len++] = (char)c;
+            if (c == '\n') break;
         }
-        if (line_len == sizeof(line) - 1 && line[line_len - 1] != '\n') {
+        if (len == 0 && c == EOF) break;
+        line[len] = '\0';
+        ++lineno;
+        /* A UTF-8 BOM (Windows Notepad/PowerShell emit one) is encoding, not content. */
+        if (lineno == 1 && len >= 3 &&
+            (unsigned char)line[0] == 0xEF && (unsigned char)line[1] == 0xBB &&
+            (unsigned char)line[2] == 0xBF) {
+            memmove(line, line + 3, len - 3);
+            len -= 3;
+            line[len] = '\0';
+        }
+        if (memchr(line, '\0', len) != NULL) {
+            set_error(err, errcap, "line %d: embedded NUL byte", lineno);
+            fclose(fp);
+            padrig_scenario_free(out);
+            return false;
+        }
+        if (len + 1 == sizeof(line) && line[len - 1] != '\n') {
             set_error(err, errcap, "line %d: line too long (max %zu bytes)",
                       lineno, sizeof(line) - 2);
             fclose(fp);
@@ -441,12 +468,16 @@ void padrig_scenario_apply(const padrig_event_t *event, padrig_device_t *device,
  * nudges its timestamp or axis. A fixed %.9g drops digits past 9 significant. */
 static int fmt_g(char *buf, size_t cap, double v) {
     if (v == 0.0) v = 0.0; /* fold -0.0 so the wire never carries "-0" */
+    padrig_clocale_t loc;
+    padrig_clocale_enter(&loc);
+    int ret = -1;
     for (int prec = 1; prec <= 17; ++prec) {
         int n = snprintf(buf, cap, "%.*g", prec, v);
-        if (n < 0 || (size_t)n >= cap) return -1;
-        if (strtod(buf, NULL) == v) return n;
+        if (n < 0 || (size_t)n >= cap) break;
+        if (strtod(buf, NULL) == v) { ret = n; break; }
     }
-    return -1;
+    padrig_clocale_leave(&loc);
+    return ret;
 }
 
 int padrig_event_format_json(const padrig_event_t *event, char *buf, size_t cap) {
