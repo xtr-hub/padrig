@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import padrig
 
@@ -239,6 +241,70 @@ class PadrigBindingTests(unittest.TestCase):
         with self.assertRaises(FileNotFoundError) as ctx:
             CLIENT.run(["version"], cwd=self.tmpdir / "no-such-dir")
         self.assertNotIsInstance(ctx.exception, padrig.PadrigNotFoundError)
+
+    def test_non_positive_timeout_rejected(self):
+        for bad in (0, -1):
+            with self.assertRaises(ValueError):
+                CLIENT.run(["version"], timeout=bad)
+
+    def test_bare_string_args_rejected(self):
+        with self.assertRaises(TypeError):
+            CLIENT.run("version")
+
+    def test_bool_args_lowercase(self):
+        result = CLIENT.run(["version", True, False], check=False)
+        self.assertEqual(result.args, ("version", "true", "false"))
+
+    def test_result_args_uses_fspath(self):
+        class FakePath(os.PathLike):
+            def __fspath__(self):
+                return "version"
+
+            def __str__(self):
+                return "WRONG-STR"
+
+        result = CLIENT.run([FakePath()])
+        self.assertEqual(result.args, ("version",))
+
+    def test_env_none_values_are_dropped(self):
+        env = dict(os.environ)
+        env["PADRIG_TEST_NONE"] = None
+        result = CLIENT.run(["version"], env=env)
+        self.assertEqual(result.returncode, 0)
+
+    def test_popen_fixed_kwargs_rejected(self):
+        with self.assertRaises(TypeError):
+            CLIENT.popen(["version"], shell=True)
+        with self.assertRaises(TypeError):
+            CLIENT.popen(["version"], text=False)
+
+    def test_version_accepts_cwd(self):
+        self.assertEqual(CLIENT.version(cwd=REPO), "padrig 0.1.0")
+
+    def test_module_level_popen_exists(self):
+        proc = padrig.popen(["version"], stdout=subprocess.PIPE)
+        out, _ = proc.communicate(timeout=10)
+        self.assertEqual(proc.returncode, 0)
+        self.assertIn("padrig", out)
+
+    def test_communicate_exception_kills_child(self):
+        captured = {}
+        real_popen = subprocess.Popen
+
+        class TrackingPopen(real_popen):
+            def __init__(self, *a, **k):
+                super().__init__(*a, **k)
+                captured["proc"] = self
+
+        pyclient = padrig.Padrig(sys.executable)
+        with mock.patch.object(subprocess, "Popen", TrackingPopen):
+            with mock.patch.object(
+                TrackingPopen, "communicate", side_effect=KeyboardInterrupt
+            ):
+                with self.assertRaises(KeyboardInterrupt):
+                    pyclient.run(["-c", "import time; time.sleep(30)"])
+        # The wrapper must kill+reap the child, not orphan a sleeping process.
+        self.assertIsNotNone(captured["proc"].poll())
 
 
 if __name__ == "__main__":

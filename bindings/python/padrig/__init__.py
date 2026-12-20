@@ -25,6 +25,7 @@ __all__ = [
     "demo",
     "expect",
     "play",
+    "popen",
     "remap",
     "run",
     "validate",
@@ -102,6 +103,13 @@ def _spawn_error(binary: str, exc: OSError) -> OSError:
     return exc
 
 
+def _clean_env(env: Optional[Mapping[str, str]]) -> Optional[dict]:
+    if env is None:
+        return None
+    # Drop None values the way Node drops undefined, so a caller can unset a var.
+    return {k: v for k, v in env.items() if v is not None}
+
+
 def _path_arg(value: PathLike) -> str:
     return os.fspath(value)
 
@@ -129,11 +137,15 @@ def default_binary() -> str:
 
 
 def _command_line(binary: str, args: Sequence[Any]) -> List[str]:
+    if isinstance(args, (str, bytes)):
+        raise TypeError("args must be a sequence of arguments, not a single string")
     converted: List[str] = []
     for arg in args:
         if isinstance(arg, os.PathLike):
             converted.append(os.fspath(arg))
-        elif isinstance(arg, (str, int, float, bool)):
+        elif isinstance(arg, bool):
+            converted.append("true" if arg else "false")
+        elif isinstance(arg, (str, int, float)):
             converted.append(str(arg))
         else:
             raise TypeError(
@@ -185,8 +197,11 @@ class Padrig:
         :class:`PadrigTimeoutError` is raised regardless of ``check``.
         """
 
+        if timeout is not None and timeout <= 0:
+            raise ValueError("timeout must be a positive number of seconds")
         binary = self.binary
         cmd = _command_line(binary, args)
+        argv = tuple(cmd[1:])
         cwd_path = _path_arg(cwd) if cwd is not None else None
         if cwd_path is not None and not os.path.isdir(cwd_path):
             raise FileNotFoundError(errno.ENOENT, "cwd does not exist", cwd_path)
@@ -200,7 +215,7 @@ class Padrig:
                 encoding="utf-8",
                 errors="replace",
                 cwd=cwd_path,
-                env=dict(env) if env is not None else None,
+                env=_clean_env(env),
             )
         except OSError as exc:
             raise _spawn_error(binary, exc) from exc
@@ -214,14 +229,20 @@ class Padrig:
                 proc.kill()
                 out, errout = proc.communicate()
             result = CommandResult(
-                args=tuple(str(a) for a in args),
+                args=argv,
                 returncode=proc.returncode,
                 stdout=out or "",
                 stderr=errout or "",
             )
             raise PadrigTimeoutError(result.args, result, timeout) from None
+        except BaseException:
+            # subprocess.run kills the child on any exception; do the same so a
+            # KeyboardInterrupt or OOM here cannot orphan a --loop process.
+            proc.kill()
+            proc.wait()
+            raise
         result = CommandResult(
-            args=tuple(str(a) for a in args),
+            args=argv,
             returncode=proc.returncode,
             stdout=out,
             stderr=errout,
@@ -235,8 +256,19 @@ class Padrig:
         args: Sequence[Any],
         **kwargs: Any,
     ) -> "subprocess.Popen[str]":
-        """Start ``padrig`` without waiting (for ``--loop`` or streaming)."""
+        """Start ``padrig`` without waiting (for ``--loop`` or streaming).
 
+        The wrapper fixes ``shell=False`` and UTF-8 text mode; passing ``shell``
+        or ``text`` raises ``TypeError`` rather than a confusing Popen collision.
+        """
+
+        for fixed in ("shell", "text"):
+            if fixed in kwargs:
+                raise TypeError(
+                    f"popen() fixes {fixed!r} (shell=False, UTF-8 text); do not pass it"
+                )
+        if "env" in kwargs:
+            kwargs["env"] = _clean_env(kwargs["env"])
         binary = self.binary
         cmd = _command_line(binary, args)
         # Match run(): the CLI emits UTF-8, so never fall back to the locale
@@ -248,10 +280,10 @@ class Padrig:
         except OSError as exc:
             raise _spawn_error(binary, exc) from exc
 
-    def version(self, *, timeout: Optional[float] = None) -> str:
+    def version(self, **kwargs: Any) -> str:
         """Return the version string printed by ``padrig version``."""
 
-        return self.run(["version"], timeout=timeout).stdout.strip()
+        return self.run(["version"], **kwargs).stdout.strip()
 
     def validate(
         self,
@@ -421,6 +453,10 @@ def expect(scenario: PathLike, expected: PathLike, **kwargs: Any) -> CommandResu
 
 def play(scenario: PathLike, **kwargs: Any) -> CommandResult:
     return _DEFAULT.play(scenario, **kwargs)
+
+
+def popen(args: Sequence[Any], **kwargs: Any) -> "subprocess.Popen[str]":
+    return _DEFAULT.popen(args, **kwargs)
 
 
 def demo(**kwargs: Any) -> CommandResult:

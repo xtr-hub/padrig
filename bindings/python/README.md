@@ -69,17 +69,19 @@ stdout, stderr = proc.communicate()
 returns the CLI version line, for example `padrig 0.1.0`; `popen()` returns a
 `subprocess.Popen`. Non-zero exits raise `PadrigError` unless you pass
 `check=False`; the error has `.returncode`, `.stdout`, `.stderr`, and `.result`.
-Missing binaries raise `PadrigNotFoundError`. Pass `timeout=` (seconds) to bound
-a call; on expiry the CLI gets SIGTERM and a short grace to close its backend,
-then SIGKILL, and `PadrigTimeoutError` (a `PadrigError` subclass) is raised with
-the partial output regardless of `check`.
+Missing binaries raise `PadrigNotFoundError`. Pass a positive `timeout=`
+(seconds) to bound a call; on expiry the CLI gets SIGTERM and a short grace to
+close its backend, then SIGKILL, and `PadrigTimeoutError` (a `PadrigError`
+subclass) is raised with the partial output regardless of `check`. Arguments
+must be strings, numbers, or paths; a bare string or other types raise
+`TypeError`.
 
 The child inherits environment variables such as `PADRIG_OJD_TOKEN`; errors
-include the command's stdout and stderr. Passing `env=` to `popen()` replaces
-the whole environment, so copy `os.environ` first to keep those variables. For
-a long-running `play --loop` process, keep the `Popen` handle and send it
-`SIGINT` when the test ends; OJD must be configured for the ojd backend. On
-Windows `send_signal(SIGINT)` does not reach a console-less child, so the
+include the command's stdout and stderr. Passing `env=` to `run()` or `popen()`
+replaces the whole environment, so copy `os.environ` first to keep those
+variables. For a long-running `play --loop` process, keep the `Popen` handle and
+send it `SIGINT` when the test ends; OJD must be configured for the ojd backend.
+On Windows `send_signal(SIGINT)` does not reach a console-less child, so the
 graceful exit-130 shutdown is a POSIX behavior.
 
 ## Security notes
