@@ -417,6 +417,11 @@ typedef struct {
     int stop;
     int thread_failed;
     char fail_note[256];
+    /* Host-line assembly shared by every drain, so a line split across
+     * polls is still parsed as one. Guarded by lock. */
+    char drain_line[PADRIG_OJD_LINE_MAX];
+    size_t drain_len;
+    int drain_overflow;
     pthread_mutex_t lock;
 } ojd_ctx_t;
 
@@ -614,68 +619,67 @@ static int ojd_line_is_failure(const char *line) {
            strcmp(status, "Failure") == 0;
 }
 
+/* Consumes pending host lines, watching for the Status failure that ends a
+ * feed. Call with ctx->lock held; returns 1 once the feed is over and the
+ * reason is recorded in thread_failed/fail_note. */
+static int ojd_drain_host_lines(ojd_ctx_t *ctx, int fd) {
+    size_t drained = 0;
+    while (drained < 64u * 1024u) {
+        char scratch[512];
+        ssize_t r = recv(fd, scratch, sizeof(scratch), MSG_DONTWAIT);
+        if (r > 0) {
+            drained += (size_t)r;
+            for (ssize_t i = 0; i < r; ++i) {
+                char ch = scratch[i];
+                if (ch == '\n') {
+                    if (!ctx->drain_overflow) {
+                        ctx->drain_line[ctx->drain_len] = '\0';
+                        if (ctx->drain_len > 0 && ctx->drain_line[ctx->drain_len - 1] == '\r')
+                            ctx->drain_line[ctx->drain_len - 1] = '\0';
+                        if (ojd_line_is_failure(ctx->drain_line)) {
+                            char note[256];
+                            status_summary(ctx->drain_line, note, sizeof(note));
+                            if (!ctx->stop && ctx->thread_failed == 0) {
+                                ctx->thread_failed = ECONNRESET;
+                                snprintf(ctx->fail_note, sizeof(ctx->fail_note), "%s", note);
+                            }
+                            return 1;
+                        }
+                    }
+                    ctx->drain_len = 0;
+                    ctx->drain_overflow = 0;
+                } else if (!ctx->drain_overflow) {
+                    if (ctx->drain_len + 1 < sizeof(ctx->drain_line))
+                        ctx->drain_line[ctx->drain_len++] = ch;
+                    else ctx->drain_overflow = 1;
+                }
+            }
+            continue;
+        }
+        if (r == 0) {
+            if (!ctx->stop && ctx->thread_failed == 0) ctx->thread_failed = ECONNRESET;
+            return 1;
+        }
+        if (errno == EINTR) continue;
+        if (errno == EAGAIN || errno == EWOULDBLOCK) return 0;
+        if (!ctx->stop && ctx->thread_failed == 0) ctx->thread_failed = errno;
+        return 1;
+    }
+    return 0;
+}
+
 static void *ojd_keepalive_main(void *arg) {
     ojd_ctx_t *ctx = (ojd_ctx_t *)arg;
     static const char kKeepAlive[] =
         "{\"apiVersion\":\"" PADRIG_OJD_API "\",\"kind\":\"KeepAlive\"}\n";
-    char line[PADRIG_OJD_LINE_MAX];
-    size_t linelen = 0;
-    int overflow = 0;
     int ticks = 0;
     for (;;) {
         pthread_mutex_lock(&ctx->lock);
         int stop = ctx->stop;
         int fd = ctx->fd;
+        int ended = (!stop && fd >= 0) ? ojd_drain_host_lines(ctx, fd) : 0;
         pthread_mutex_unlock(&ctx->lock);
-        if (stop || fd < 0) break;
-
-        /* Drain up to 64 KiB of host lines per poll; a Status failure ends the feed. */
-        size_t drained = 0;
-        while (drained < 64u * 1024u) {
-            char scratch[512];
-            ssize_t r = recv(fd, scratch, sizeof(scratch), MSG_DONTWAIT);
-            if (r > 0) {
-                drained += (size_t)r;
-                for (ssize_t i = 0; i < r; ++i) {
-                    char ch = scratch[i];
-                    if (ch == '\n') {
-                        if (!overflow) {
-                            line[linelen] = '\0';
-                            if (linelen > 0 && line[linelen - 1] == '\r') line[linelen - 1] = '\0';
-                            if (ojd_line_is_failure(line)) {
-                                char note[256];
-                                status_summary(line, note, sizeof(note));
-                                pthread_mutex_lock(&ctx->lock);
-                                if (!ctx->stop && ctx->thread_failed == 0) {
-                                    ctx->thread_failed = ECONNRESET;
-                                    snprintf(ctx->fail_note, sizeof(ctx->fail_note), "%s", note);
-                                }
-                                pthread_mutex_unlock(&ctx->lock);
-                                return NULL;
-                            }
-                        }
-                        linelen = 0;
-                        overflow = 0;
-                    } else if (!overflow) {
-                        if (linelen + 1 < sizeof(line)) line[linelen++] = ch;
-                        else overflow = 1;
-                    }
-                }
-                continue;
-            }
-            if (r == 0) {
-                pthread_mutex_lock(&ctx->lock);
-                if (!ctx->stop && ctx->thread_failed == 0) ctx->thread_failed = ECONNRESET;
-                pthread_mutex_unlock(&ctx->lock);
-                return NULL;
-            }
-            if (errno == EINTR) continue;
-            if (errno == EAGAIN || errno == EWOULDBLOCK) break;
-            pthread_mutex_lock(&ctx->lock);
-            if (!ctx->stop && ctx->thread_failed == 0) ctx->thread_failed = errno;
-            pthread_mutex_unlock(&ctx->lock);
-            return NULL;
-        }
+        if (stop || fd < 0 || ended) break;
 
         struct timespec nap;
         nap.tv_sec = 0;
@@ -687,7 +691,11 @@ static void *ojd_keepalive_main(void *arg) {
         pthread_mutex_lock(&ctx->lock);
         if (!ctx->stop && ctx->fd >= 0) {
             if (ojd_send_all(ctx->fd, kKeepAlive, sizeof(kKeepAlive) - 1) != 0) {
-                ctx->thread_failed = errno;
+                int saved = errno;
+                /* A revoked feed explains itself in a Status line right before
+                 * the close; read it before blaming the broken pipe. */
+                ojd_drain_host_lines(ctx, ctx->fd);
+                if (ctx->thread_failed == 0) ctx->thread_failed = saved;
             }
         }
         int failed = ctx->thread_failed;
@@ -979,6 +987,8 @@ static int ojd_open_session(ojd_ctx_t *ctx, char *err, size_t errcap) {
     ctx->stop = 0;
     ctx->thread_failed = 0;
     ctx->fail_note[0] = '\0';
+    ctx->drain_len = 0;
+    ctx->drain_overflow = 0;
     pthread_mutex_unlock(&ctx->lock);
     fd = -1; /* owned by ctx now */
     if (pthread_create(&ctx->keepalive, NULL, ojd_keepalive_main, ctx) != 0) {
@@ -1023,8 +1033,19 @@ static int ojd_send_frame(ojd_ctx_t *ctx, const padrig_device_t *device) {
     }
     int rc = ojd_send_all(ctx->fd, frame, (size_t)n);
     int saved = errno;
+    char note[256];
+    note[0] = '\0';
+    if (rc != 0) {
+        /* Same race as the keepalive send: the host may have revoked the feed
+         * and explained why right before closing. Prefer that over EPIPE. */
+        ojd_drain_host_lines(ctx, ctx->fd);
+        if (ctx->thread_failed != 0) snprintf(note, sizeof(note), "%s", ctx->fail_note);
+    }
     pthread_mutex_unlock(&ctx->lock);
-    if (rc != 0) fprintf(stderr, "ojd: failed to send frame: %s\n", strerror(saved));
+    if (rc != 0) {
+        if (note[0]) fprintf(stderr, "ojd: endpoint closed the feed: %s\n", note);
+        else fprintf(stderr, "ojd: failed to send frame: %s\n", strerror(saved));
+    }
     return rc;
 }
 
