@@ -38,9 +38,14 @@ static int udp_send(void *vctx, double time_s, const padrig_device_t *device, in
     for (;;) {
         int sent = (int)send(ctx->fd, buf, n, 0);
         if (sent < 0 && padrig_socket_error() == PADRIG_SOCKET_EINTR) continue;
-        if (sent != n) {
+        if (sent < 0) {
             fprintf(stderr, "udp: send failed: %s\n",
                     padrig_socket_strerror(padrig_socket_error(), errbuf, sizeof(errbuf)));
+            return -1;
+        }
+        if (sent != n) {
+            /* Datagrams send whole or fail; a short count has no errno to report. */
+            fprintf(stderr, "udp: short send (%d of %d bytes)\n", sent, n);
             return -1;
         }
         return 0;
@@ -67,6 +72,28 @@ static void udp_close(void *vctx) {
 static const padrig_backend_ops_t kUdpOps = {
     udp_connect, udp_disconnect, udp_update, udp_close
 };
+
+/* Windows gai_strerror can return an empty or localized string; never leave the
+ * reason blank. POSIX gai_strerror is already a non-empty English message. */
+static const char *udp_gai_strerror(int code) {
+#ifdef _WIN32
+    switch (code) {
+        case EAI_NONAME: return "name or service not known";
+        case EAI_AGAIN: return "temporary failure in name resolution";
+        case EAI_FAIL: return "non-recoverable failure in name resolution";
+        case EAI_FAMILY: return "address family not supported";
+        case EAI_SOCKTYPE: return "socket type not supported";
+        case EAI_SERVICE: return "service not supported for socket type";
+        case EAI_MEMORY: return "memory allocation failure";
+        default: {
+            const char *s = gai_strerror(code);
+            return (s && *s) ? s : "address lookup failed";
+        }
+    }
+#else
+    return gai_strerror(code);
+#endif
+}
 
 padrig_backend_t *padrig_backend_udp_open(const char *target, char *err, size_t errcap) {
     if (!target || !*target) {
@@ -109,6 +136,20 @@ padrig_backend_t *padrig_backend_udp_open(const char *target, char *err, size_t 
         snprintf(port, sizeof(port), "%s", colon + 1);
     }
 
+    /* AI_NUMERICSERV silently truncates out-of-range ports on Windows but glibc
+     * rejects them; validate here so both platforms agree on 1..65535. */
+    unsigned long pnum = 0;
+    int port_ok = port[0] != '\0';
+    for (const char *pp = port; *pp && port_ok; ++pp) {
+        if (*pp < '0' || *pp > '9') { port_ok = 0; break; }
+        pnum = pnum * 10 + (unsigned long)(*pp - '0');
+        if (pnum > 65535) { port_ok = 0; break; }
+    }
+    if (!port_ok || pnum < 1) {
+        if (err && errcap) snprintf(err, errcap, "udp: invalid port \"%s\" (must be 1..65535)", port);
+        return NULL;
+    }
+
     char errbuf[64];
     if (padrig_socket_startup() != 0) {
         if (err && errcap) snprintf(err, errcap, "udp: socket startup failed: %s",
@@ -125,7 +166,7 @@ padrig_backend_t *padrig_backend_udp_open(const char *target, char *err, size_t 
     int gai = getaddrinfo(host, port, &hints, &res);
     if (gai != 0) {
         if (err && errcap) snprintf(err, errcap, "udp: cannot resolve \"%s:%s\": %s",
-                                    host, port, gai_strerror(gai));
+                                    host, port, udp_gai_strerror(gai));
         padrig_socket_cleanup();
         return NULL;
     }
