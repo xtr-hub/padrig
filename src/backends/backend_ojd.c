@@ -704,6 +704,100 @@ static int ojd_resolve_socket(ojd_ctx_t *ctx, char *err, size_t errcap) {
     return 0;
 }
 
+static int ojd_check_socket_path(const char *socket_path, char *err, size_t errcap) {
+    struct stat st;
+    if (lstat(socket_path, &st) != 0) {
+        set_err(err, errcap,
+                "ojd: cannot check endpoint socket \"%s\": %s (is the OpenJoystickDriver app "
+                "running and `ojd access enable` set?)",
+                socket_path, strerror(errno));
+        return -1;
+    }
+    if (!S_ISSOCK(st.st_mode)) {
+        set_err(err, errcap, "ojd: endpoint path \"%s\" is not a socket", socket_path);
+        return -1;
+    }
+    if (st.st_uid != geteuid()) {
+        set_err(err, errcap, "ojd: endpoint socket \"%s\" is not owned by the current user",
+                socket_path);
+        return -1;
+    }
+    return 0;
+}
+
+/* Checks that the endpoint socket exists, is owned by this user, and answers
+ * with a Challenge line. Returns 0 and fills detail when ready; otherwise
+ * returns -1 with the reason in detail. Does not send a Hello or create a device. */
+int padrig_ojd_probe(char *detail, size_t detailcap) {
+    ojd_ctx_t ctx;
+    char err[256];
+    char line[PADRIG_OJD_LINE_MAX];
+    int fd = -1;
+    int rc = -1;
+
+    if (detail && detailcap) detail[0] = '\0';
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.fd = -1;
+    err[0] = '\0';
+    if (ojd_resolve_socket(&ctx, err, sizeof(err)) != 0) {
+        if (detail && detailcap) snprintf(detail, detailcap, "%s", err);
+        return -1;
+    }
+    if (ojd_check_socket_path(ctx.socket_path, err, sizeof(err)) != 0) {
+        if (detail && detailcap) snprintf(detail, detailcap, "%s", err);
+        return -1;
+    }
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    if (strlen(ctx.socket_path) >= sizeof(addr.sun_path)) {
+        if (detail && detailcap)
+            snprintf(detail, detailcap, "ojd: endpoint socket path is too long for AF_UNIX");
+        return -1;
+    }
+    memcpy(addr.sun_path, ctx.socket_path, strlen(ctx.socket_path) + 1);
+    fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) {
+        if (detail && detailcap)
+            snprintf(detail, detailcap, "ojd: socket() failed: %s", strerror(errno));
+        return -1;
+    }
+    (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
+    if (connect(fd, (struct sockaddr *)&addr, (socklen_t)sizeof(addr)) != 0) {
+        if (detail && detailcap)
+            snprintf(detail, detailcap, "ojd: cannot connect to endpoint socket \"%s\": %s",
+                     ctx.socket_path, strerror(errno));
+        close(fd);
+        return -1;
+    }
+    if (ojd_read_line(fd, line, sizeof(line), 1000) < 0) {
+        if (detail && detailcap)
+            snprintf(detail, detailcap, "ojd: failed to read Challenge: %s", strerror(errno));
+        goto done;
+    }
+    if (!json_kind_is(line, "Challenge")) {
+        char note[256];
+        status_summary(line, note, sizeof(note));
+        if (detail && detailcap) snprintf(detail, detailcap, "ojd: expected Challenge, got: %s", note);
+        goto done;
+    }
+    {
+        char version[64];
+        version[0] = '\0';
+        (void)json_get_string(line, "apiVersion", version, sizeof(version));
+        if (detail && detailcap) {
+            if (version[0])
+                snprintf(detail, detailcap, "ready at %s (%s)", ctx.socket_path, version);
+            else
+                snprintf(detail, detailcap, "ready at %s", ctx.socket_path);
+        }
+    }
+    rc = 0;
+done:
+    if (fd >= 0) close(fd);
+    return rc;
+}
+
 /* Opens the socket, performs the endpoint handshake and publishes one gamepad.
  * On failure returns -1 with a diagnostic in err. */
 static int ojd_open_session(ojd_ctx_t *ctx, char *err, size_t errcap) {
@@ -727,19 +821,7 @@ static int ojd_open_session(ojd_ctx_t *ctx, char *err, size_t errcap) {
     }
     memcpy(addr.sun_path, ctx->socket_path, strlen(ctx->socket_path) + 1);
 
-    struct stat st;
-    if (lstat(ctx->socket_path, &st) != 0) {
-        set_err(err, errcap, "ojd: cannot check endpoint socket: %s", strerror(errno));
-        return -1;
-    }
-    if (!S_ISSOCK(st.st_mode)) {
-        set_err(err, errcap, "ojd: endpoint path is not a socket");
-        return -1;
-    }
-    if (st.st_uid != geteuid()) {
-        set_err(err, errcap, "ojd: endpoint socket is not owned by the current user");
-        return -1;
-    }
+    if (ojd_check_socket_path(ctx->socket_path, err, errcap) != 0) return -1;
 
     fd = socket(AF_UNIX, SOCK_STREAM, 0);
     if (fd < 0) {
@@ -892,7 +974,8 @@ static int ojd_connect(void *vctx, double time_s, const padrig_device_t *device)
     char detail[512];
     detail[0] = '\0';
     if (ojd_open_session(ctx, detail, sizeof(detail)) != 0) {
-        fprintf(stderr, "ojd: %s\n", detail[0] ? detail : "failed to open virtual gamepad");
+        if (detail[0]) fprintf(stderr, "%s\n", detail);
+        else fprintf(stderr, "ojd: failed to open virtual gamepad\n");
         return -1;
     }
     return 0;

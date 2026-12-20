@@ -806,6 +806,11 @@ static void test_ojd_config_errors(void) {
     CHECK(b != NULL);
     if (b) padrig_backend_close(b);
 
+    /* The probe reports the missing socket and needs no token. */
+    char probe_detail[512];
+    CHECK(padrig_ojd_probe(probe_detail, sizeof(probe_detail)) == -1);
+    CHECK(strstr(probe_detail, "padrig_no_such_ojd_endpoint.sock") != NULL);
+
     /* A 0600 token file (mkstemp's default mode) replaces the environment token. */
     char token_path[256];
     CHECK(make_temp_with("ojd_test_token\n", token_path, sizeof(token_path)) == 0);

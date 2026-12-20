@@ -18,4 +18,8 @@ void padrig_ojd_hmac_sha256_hex(const uint8_t *key, size_t key_len, const uint8_
  * Returns bytes written, or -1 when the buffer is too small. */
 int padrig_ojd_format_frame(const padrig_device_t *device, char *buf, size_t cap);
 
+/* Checks whether the OJD endpoint answers with a Challenge. Returns 0 and writes
+ * a short summary to detail when ready; returns -1 with the reason otherwise. */
+int padrig_ojd_probe(char *detail, size_t detailcap);
+
 #endif /* PADRIG_BACKEND_OJD_H */
