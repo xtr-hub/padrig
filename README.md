@@ -199,7 +199,8 @@ One-time setup; details are in [docs/backends.md](docs/backends.md):
    and Accessibility in System Settings. See [docs/backends.md](docs/backends.md).
 2. Enable the endpoint and create a control token:
    `ojd access enable` then `ojd access grant --token padrig --scope control`.
-3. Export the token printed by the grant: `export PADRIG_OJD_TOKEN='ojd_...'`.
+3. Export the token printed by the grant: `export PADRIG_OJD_TOKEN='ojd_...'`,
+   or save it in a 0600 file and export `PADRIG_OJD_TOKEN_FILE` pointing at it.
    Keep tokens out of commits, logs, and reports.
 
 ```sh
@@ -237,7 +238,7 @@ everywhere. Build, install, permission, and host-adapter notes are in
 
 ## Security notes
 
-- Supply OJD tokens such as `PADRIG_OJD_TOKEN` through the environment.
+- Supply OJD tokens through `PADRIG_OJD_TOKEN` or a 0600 `PADRIG_OJD_TOKEN_FILE`.
 - The Python and Node bindings invoke the CLI with argument arrays. In CI, set
   `PADRIG_BIN` to the absolute path of the built executable to avoid `PATH`
   shadowing.

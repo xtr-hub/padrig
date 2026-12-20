@@ -63,11 +63,15 @@ and exits 1. CRLF line endings and a missing final newline are accepted.
 
 ## 3. Real virtual gamepad on macOS with OJD
 
-With OpenJoystickDriver running and `PADRIG_OJD_TOKEN` exported, padrig
-publishes a real Xbox Wireless Controller to macOS through the OJD endpoint.
-Setup is covered in [backends.md](backends.md).
+With OpenJoystickDriver running and a token configured (`PADRIG_OJD_TOKEN` or
+`PADRIG_OJD_TOKEN_FILE`), padrig publishes a real Xbox Wireless Controller to
+macOS through the OJD endpoint. Setup is covered in [backends.md](backends.md).
+`padrig doctor` reports whether the endpoint answers before you play.
 
 ```sh
+# check endpoint readiness first
+./build/padrig doctor
+
 # one-shot smoke test (press A, trigger, stick, neutral, disconnect)
 ./build/padrig play --scenario examples/demo.jsonl --backend ojd --realtime
 

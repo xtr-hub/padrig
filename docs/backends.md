@@ -75,18 +75,34 @@ gamepad. padrig talks to OJD's local endpoint socket.
    export PADRIG_OJD_TOKEN='ojd_...'   # value printed by ojd access grant
    ```
 
+   Alternatively, save the token in a file only your user can read and point
+   padrig at it:
+
+   ```sh
+   printf '%s\n' 'ojd_...' > "$HOME/ojd-token"   # value printed by the grant
+   chmod 600 "$HOME/ojd-token"
+   export PADRIG_OJD_TOKEN_FILE="$HOME/ojd-token"
+   ```
+
+   The file must be a regular file owned by you with no group or other access
+   (mode 0600). padrig trims trailing whitespace and wipes the buffer after
+   hashing. `PADRIG_OJD_TOKEN` wins when both are set.
+
 The endpoint socket defaults to `"$TMPDIR/com.openjoystickdriver.endpoint.sock"`.
 When `TMPDIR` is unset it uses
 `/tmp/com.openjoystickdriver.endpoint.sock`. Environment variables:
 
 | Variable | Required | Meaning |
 |----------|----------|---------|
-| `PADRIG_OJD_TOKEN` | yes | token from `ojd access grant --token ... --scope control` |
+| `PADRIG_OJD_TOKEN` | one of the two | token from `ojd access grant --token ... --scope control` |
+| `PADRIG_OJD_TOKEN_FILE` | one of the two | path to a 0600 file holding the token; used when `PADRIG_OJD_TOKEN` is unset |
 | `PADRIG_OJD_TOKEN_NAME` | no | token name; defaults to `padrig` and must match the grant |
 | `PADRIG_OJD_SOCKET` | no | explicit endpoint socket path; overrides `$TMPDIR/...` |
 
 At open, padrig hashes the token with SHA-256 and uses that digest as the
-HMAC-SHA256 key for the endpoint's nonce challenge.
+HMAC-SHA256 key for the endpoint's nonce challenge. `padrig doctor` checks
+whether the endpoint socket answers and reports which token source is
+configured, without printing the token.
 
 ### Profiles
 
@@ -128,13 +144,16 @@ Playback semantics:
   invalid profile fails at backend open. An unreachable socket or rejected token
   fails at `connect` with a diagnostic on stderr.
 - Each state update sends one `Frame` line. padrig maps A, B, X, and Y to
-  OJD `South`, `East`, `West`, and `North`. D-pad, shoulders, sticks,
-  Back/Start, Guide, L3/R3 use their OJD control names. Sticks are scaled to
-  -1 to 1. padrig uses Y up while OJD frames use Y down, so Y is negated.
-  Triggers are scaled 0 to 1.
+  OJD `South`, `East`, `West`, and `North`. D-pad directions travel in the
+  frame's `dpad` list as `DpadUp`, `DpadDown`, `DpadLeft`, and `DpadRight`;
+  shoulders, stick clicks, Back/Start, and Guide use their OJD button names.
+  Sticks are scaled to -1 to 1. padrig uses Y up while OJD frames use Y down,
+  so Y is negated. Triggers are scaled 0 to 1.
 - A background keepalive line is sent about every 500 ms, so OJD's 2-second
   idle timeout does not remove the gamepad during long pauses. Host
-  `RumbleCommand` lines are read and ignored.
+  `RumbleCommand` lines are read and ignored. If OJD ends the feed with a
+  `Status` failure, playback stops and the server's code and message are
+  printed.
 - `disconnect`, or closing the backend, closes the endpoint connection. The
   virtual gamepad is removed immediately and all inputs are released. A later
   `connect` opens a fresh feed session. Interrupting `--loop` with Ctrl-C closes
@@ -148,7 +167,8 @@ directly to the endpoint.
 - `tests/test_ojd_backend.py` is run by `make test` when `python3` exists. It
   uses a fake endpoint in a temporary directory and covers the HMAC proof,
   profile request, frame mapping, keepalive across a 2.5 s pause, rejection
-  diagnostics, and token non-leakage.
+  diagnostics, token-file permissions, mid-feed `Status` failures, doctor's
+  endpoint probe, and token non-leakage.
 - On Linux the library and tests need C99 and pthreads; macOS also links IOKit
   and CoreFoundation for the iohid backend.
 

@@ -7,14 +7,17 @@ code, and keep credentials separate.
 ## Tokens and OJD
 
 The ojd backend is the only part of padrig that talks to a privileged local
-driver app. It uses a control token in the environment:
+driver app. It uses a control token from the environment or a private file:
 
 ```sh
 export PADRIG_OJD_TOKEN='ojd_...'   # keep this value out of repository files
 ```
 
-- Pass OJD tokens through the environment. At open, padrig hashes the token
-  in memory and uses the digest for the endpoint's HMAC proof.
+- Pass OJD tokens through the environment, or through a 0600 file named by
+  `PADRIG_OJD_TOKEN_FILE`. The file must be a regular file owned by you with
+  no group or other access; padrig refuses anything looser. At open, padrig
+  hashes the token in memory and uses the digest for the endpoint's HMAC
+  proof, then wipes the read buffer.
 - Use a dedicated token with the narrowest scope the grant offers, rotate it if
   it leaks, and pass it only to the process that needs it.
 
