@@ -43,6 +43,7 @@ jobs:
           update: true
           install: >-
             make
+            diffutils
             pkg-config
             mingw-w64-x86_64-gcc
             mingw-w64-x86_64-python
