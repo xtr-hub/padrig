@@ -10,6 +10,7 @@
 #include "../src/backends/backend_socket.h"
 
 #include <math.h>
+#include <locale.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -481,6 +482,47 @@ static void test_event_format_json(void) {
     }
 }
 
+static void test_locale_independence(void) {
+    /* An embedder may call setlocale(LC_ALL, ""); the wire must still use '.'
+     * decimals and the loader must still parse them. Skip if no comma locale. */
+    char saved[64];
+    const char *cur = setlocale(LC_NUMERIC, NULL);
+    snprintf(saved, sizeof(saved), "%s", cur ? cur : "C");
+    const char *tries[] = {"de_DE.UTF-8", "de_DE", "German", "fr_FR.UTF-8", "fr_FR"};
+    int comma = 0;
+    for (size_t i = 0; i < sizeof(tries) / sizeof(tries[0]); ++i) {
+        if (setlocale(LC_NUMERIC, tries[i])) {
+            char probe[16];
+            snprintf(probe, sizeof(probe), "%.1f", 0.5);
+            if (strchr(probe, ',')) { comma = 1; break; }
+        }
+    }
+    if (comma) {
+        padrig_event_t ev;
+        memset(&ev, 0, sizeof(ev));
+        ev.time_s = 0.125;
+        ev.type = PADRIG_EVENT_STICK;
+        ev.x = 0.5;
+        ev.y = -0.25;
+        char buf[256];
+        CHECK(padrig_event_format_json(&ev, buf, sizeof(buf)) > 0);
+        CHECK(strstr(buf, "\"x\":0.5") != NULL);
+        CHECK(strstr(buf, "\"y\":-0.25") != NULL);
+        CHECK(strstr(buf, "0,5") == NULL && strstr(buf, "0,125") == NULL);
+        char path[256], err[512];
+        CHECK(make_temp_with(
+            "{\"t\":0.125,\"op\":\"stick\",\"stick\":\"left\",\"x\":0.5,\"y\":-0.25}\n",
+            path, sizeof(path)) == 0);
+        padrig_scenario_t sc;
+        CHECK(padrig_scenario_load(path, &sc, err, sizeof(err)));
+        CHECK(sc.count == 1);
+        if (sc.count == 1) CHECK(sc.events[0].x == 0.5 && sc.events[0].y == -0.25);
+        padrig_scenario_free(&sc);
+        unlink(path);
+    }
+    setlocale(LC_NUMERIC, saved);
+}
+
 static void test_scenario_load_examples(void) {
     padrig_scenario_t sc;
     char err[512];
@@ -683,6 +725,35 @@ static void test_scenario_errors(void) {
         CHECK(strstr(err, "NUL") != NULL);
         unlink(path);
     }
+    {
+        /* A pure-NUL file used to load as "0 events" because strlen saw nothing. */
+        const char nul_only[] = "\0\0\0";
+        CHECK(make_temp_bytes(nul_only, sizeof(nul_only) - 1, path, sizeof(path)) == 0);
+        CHECK(!padrig_scenario_load(path, &sc, err, sizeof(err)));
+        CHECK(strstr(err, "NUL") != NULL);
+        unlink(path);
+    }
+    {
+        /* A NUL exactly at the buffer edge (index 4094) dodged the length check
+         * and let the bytes after it parse as a fresh line. */
+        char big[4096 + 64];
+        memset(big, 'x', 4094);
+        big[4094] = '\0';
+        memcpy(big + 4095, "{\"t\":0,\"op\":\"neutral\"}\n", 23);
+        CHECK(make_temp_bytes(big, 4095 + 23, path, sizeof(path)) == 0);
+        CHECK(!padrig_scenario_load(path, &sc, err, sizeof(err)));
+        CHECK(strstr(err, "NUL") != NULL);
+        unlink(path);
+    }
+    {
+        /* A UTF-8 BOM prefix (Windows Notepad/PowerShell) is encoding, not content. */
+        const char bom[] = "\xEF\xBB\xBF{\"t\":0,\"op\":\"connect\",\"index\":0}\n";
+        CHECK(make_temp_bytes(bom, sizeof(bom) - 1, path, sizeof(path)) == 0);
+        CHECK(padrig_scenario_load(path, &sc, err, sizeof(err)));
+        CHECK(sc.count == 1);
+        padrig_scenario_free(&sc);
+        unlink(path);
+    }
 }
 
 static void test_scenario_apply(void) {
@@ -766,6 +837,18 @@ static void test_backends(void) {
     CHECK(padrig_backend_open("", err, sizeof(err)) == NULL);
     CHECK(padrig_backend_open("udp", err, sizeof(err)) == NULL);
     CHECK(padrig_backend_open("udp:127.0.0.1", err, sizeof(err)) == NULL);
+    /* Out-of-range ports must fail identically on every platform (Windows used
+     * to silently truncate them to a different port). */
+    CHECK(padrig_backend_open("udp:127.0.0.1:0", err, sizeof(err)) == NULL);
+    CHECK(strstr(err, "invalid port") != NULL);
+    CHECK(padrig_backend_open("udp:127.0.0.1:65536", err, sizeof(err)) == NULL);
+    CHECK(padrig_backend_open("udp:127.0.0.1:99999", err, sizeof(err)) == NULL);
+    CHECK(padrig_backend_open("udp:127.0.0.1:-1", err, sizeof(err)) == NULL);
+    CHECK(padrig_backend_open("udp:127.0.0.1:abc", err, sizeof(err)) == NULL);
+    CHECK(padrig_backend_open("udp:[::1]", err, sizeof(err)) == NULL);
+    b = padrig_backend_open("udp:127.0.0.1:65535", err, sizeof(err));
+    CHECK(b != NULL);
+    if (b) padrig_backend_close(b);
     CHECK(padrig_backend_open("inject", err, sizeof(err)) == NULL);
     CHECK(padrig_backend_open("inject:padrig_no_such_socket.sock", err, sizeof(err)) == NULL);
     CHECK(strstr(err, "cannot connect") != NULL);
@@ -907,6 +990,44 @@ static void test_udp_loopback(void) {
     padrig_socket_cleanup();
 }
 
+/* Same round-trip over IPv6 loopback; skipped on hosts without an IPv6 stack. */
+static void test_udp_loopback_ipv6(void) {
+    char err[512], spec[64], line[512];
+    CHECK(padrig_socket_startup() == 0);
+    padrig_socket_t rx = socket(AF_INET6, SOCK_DGRAM, 0);
+    if (rx == PADRIG_SOCKET_INVALID) { padrig_socket_cleanup(); return; }
+    struct sockaddr_in6 a;
+    memset(&a, 0, sizeof(a));
+    a.sin6_family = AF_INET6;
+    inet_pton(AF_INET6, "::1", &a.sin6_addr);
+    a.sin6_port = 0;
+    CHECK(bind(rx, (struct sockaddr *)&a, (socklen_t)sizeof(a)) == 0);
+    socklen_t alen = (socklen_t)sizeof(a);
+    CHECK(getsockname(rx, (struct sockaddr *)&a, &alen) == 0);
+#ifdef _WIN32
+    DWORD tv = 3000;
+#else
+    struct timeval tv = {3, 0};
+#endif
+    CHECK(setsockopt(rx, SOL_SOCKET, SO_RCVTIMEO, (const char *)&tv, (socklen_t)sizeof(tv)) == 0);
+    snprintf(spec, sizeof(spec), "udp:[::1]:%u", (unsigned)ntohs(a.sin6_port));
+    padrig_backend_t *b = padrig_backend_open(spec, err, sizeof(err));
+    CHECK(b != NULL);
+    if (b) {
+        const char *conn = "{\"action\":\"gpd_connect\",\"index\":0}";
+        padrig_device_t dev;
+        padrig_device_init(&dev, 0);
+        padrig_device_connect(&dev, true);
+        CHECK(padrig_backend_connect(b, 0.0, &dev) == 0);
+        int r = (int)recv(rx, line, sizeof(line), 0);
+        CHECK(r == (int)strlen(conn));
+        CHECK(r > 0 && memcmp(line, conn, (size_t)r) == 0);
+        padrig_backend_close(b);
+    }
+    padrig_socket_close(rx);
+    padrig_socket_cleanup();
+}
+
 /* inject round-trip over AF_UNIX (POSIX and Win10 1803+), exact newline framing. */
 static void test_inject_loopback(void) {
     char path[] = PADRIG_TEST_TMP "padrig_inject_XXXXXX";
@@ -929,8 +1050,13 @@ static void test_inject_loopback(void) {
     snprintf(spec, sizeof(spec), "inject:%s", path);
     padrig_backend_t *b = padrig_backend_open(spec, err, sizeof(err));
     CHECK(b != NULL); /* connect completes via the listen backlog */
-    padrig_socket_t peer = accept(ls, NULL, NULL);
-    CHECK(peer != PADRIG_SOCKET_INVALID);
+    /* Only accept when the backend connected; otherwise accept would block forever
+     * on an empty backlog and hang the test run. */
+    padrig_socket_t peer = PADRIG_SOCKET_INVALID;
+    if (b) {
+        peer = accept(ls, NULL, NULL);
+        CHECK(peer != PADRIG_SOCKET_INVALID);
+    }
     if (b && peer != PADRIG_SOCKET_INVALID) {
 #ifdef _WIN32
         DWORD tv = 3000;
@@ -1145,11 +1271,13 @@ int main(void) {
     test_axis_conversion();
     test_json();
     test_event_format_json();
+    test_locale_independence();
     test_scenario_load_examples();
     test_scenario_errors();
     test_scenario_apply();
     test_backends();
     test_udp_loopback();
+    test_udp_loopback_ipv6();
     test_inject_loopback();
     test_ojd_crypto_and_frame();
     test_ojd_config_errors();

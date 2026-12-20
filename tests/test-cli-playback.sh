@@ -97,14 +97,30 @@ expect_rc 2 "$padrig" play --scenario= --backend null --quiet
 grep -q 'empty value for --scenario' "$tmp/stderr" || fail "empty value diagnostic"
 expect_rc 2 "$padrig" play --scenario examples/press_a.jsonl --backend= --quiet
 grep -q 'empty value for --backend' "$tmp/stderr" || fail "empty backend diagnostic"
+# The --opt=value form works for real values too, not just the empty-value errors.
+expect_rc 0 "$padrig" play --scenario=examples/press_a.jsonl --backend=null --quiet
 
-# --loop needs a positive-duration scenario.
+# --loop needs a scenario spanning at least a microsecond.
 printf '{"t":0,"op":"connect","index":0}\n{"t":0,"op":"neutral"}\n' >"$tmp/zero.jsonl"
 expect_rc 2 "$padrig" play --scenario "$tmp/zero.jsonl" --backend null --loop --quiet
-grep -q 'positive duration' "$tmp/stderr" || fail "zero-duration loop diagnostic"
+grep -q 'spanning at least a microsecond' "$tmp/stderr" || fail "zero-duration loop diagnostic"
 : >"$tmp/empty.jsonl"
 expect_rc 2 "$padrig" play --scenario "$tmp/empty.jsonl" --backend null --loop --quiet
-grep -q 'positive duration' "$tmp/stderr" || fail "empty-scenario loop diagnostic"
+grep -q 'spanning at least a microsecond' "$tmp/stderr" || fail "empty-scenario loop diagnostic"
+# A sub-microsecond span would busy-spin the pacing loop; reject it too.
+printf '{"t":0,"op":"connect","index":0}\n{"t":1e-300,"op":"neutral"}\n' >"$tmp/tiny.jsonl"
+expect_rc 2 "$padrig" play --scenario "$tmp/tiny.jsonl" --backend null --loop --quiet
+grep -q 'spanning at least a microsecond' "$tmp/stderr" || fail "tiny-duration loop diagnostic"
+
+# Unknown backend name is a usage error (2); a known name that cannot open is runtime (1).
+expect_rc 2 "$padrig" play --scenario examples/press_a.jsonl --backend bogus --quiet
+grep -q 'unknown backend' "$tmp/stderr" || fail "unknown backend diagnostic"
+expect_rc 1 "$padrig" play --scenario examples/press_a.jsonl --backend inject:padrig_no_such_socket.sock --quiet
+# Info commands reject stray arguments instead of silently ignoring them.
+expect_rc 2 "$padrig" backends --bogus
+expect_rc 2 "$padrig" doctor --bogus
+expect_rc 2 "$padrig" version extra
+expect_rc 2 "$padrig" help play
 
 # --speed enables realtime pacing by itself (1.0 s at 10x takes about 0.1 s).
 if command -v python3 >/dev/null 2>&1 && python3 -c 'pass' >/dev/null 2>&1; then
