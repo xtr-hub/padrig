@@ -584,7 +584,20 @@ static void ojd_close_session(ojd_ctx_t *ctx) {
     ctx->thread_failed = 0;
     ctx->fail_note[0] = '\0';
     pthread_mutex_unlock(&ctx->lock);
-    if (fd >= 0) close(fd);
+    if (fd >= 0) {
+        /* Consume pending host lines so the peer sees a clean close, not a reset. */
+        size_t drained = 0;
+        while (drained < 64u * 1024u) {
+            char scratch[512];
+            ssize_t r = recv(fd, scratch, sizeof(scratch), MSG_DONTWAIT);
+            if (r > 0) {
+                drained += (size_t)r;
+                continue;
+            }
+            break;
+        }
+        close(fd);
+    }
 }
 
 /* OJD ends a feed with a Status line whose status is Failure. */
