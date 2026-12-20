@@ -592,8 +592,6 @@ static void ojd_close_session(ojd_ctx_t *ctx) {
     pthread_mutex_lock(&ctx->lock);
     fd = ctx->fd;
     ctx->fd = -1;
-    ctx->thread_failed = 0;
-    ctx->fail_note[0] = '\0';
     pthread_mutex_unlock(&ctx->lock);
     if (fd >= 0) {
         /* Consume pending host lines so the peer sees a clean close, not a reset. */
@@ -694,8 +692,9 @@ static void *ojd_keepalive_main(void *arg) {
                 int saved = errno;
                 /* A revoked feed explains itself in a Status line right before
                  * the close; read it before blaming the broken pipe. The feed
-                 * is dead, so drain until the queue empties or the end shows. */
-                while (ojd_drain_host_lines(ctx, ctx->fd) == -1) {}
+                 * is dead, so drain until the queue empties or the end shows.
+                 * Cap the rounds so a misbehaving peer cannot hold the lock. */
+                for (int rounds = 0; rounds < 16 && ojd_drain_host_lines(ctx, ctx->fd) == -1; ++rounds) {}
                 if (ctx->thread_failed == 0) ctx->thread_failed = saved;
             }
         }
@@ -1039,8 +1038,9 @@ static int ojd_send_frame(ojd_ctx_t *ctx, const padrig_device_t *device) {
     int failed = 0;
     if (rc != 0) {
         /* Same race as the keepalive send: the host may have revoked the feed
-         * and explained why right before closing. Prefer that over EPIPE. */
-        while (ojd_drain_host_lines(ctx, ctx->fd) == -1) {}
+         * and explained why right before closing. Prefer that over EPIPE.
+         * Cap the rounds so a misbehaving peer cannot hold the lock. */
+        for (int rounds = 0; rounds < 16 && ojd_drain_host_lines(ctx, ctx->fd) == -1; ++rounds) {}
         failed = ctx->thread_failed;
         if (failed != 0) snprintf(note, sizeof(note), "%s", ctx->fail_note);
     }
@@ -1079,14 +1079,15 @@ static int ojd_disconnect(void *vctx, double time_s, const padrig_device_t *devi
     (void)device;
     ojd_ctx_t *ctx = (ojd_ctx_t *)vctx;
     if (!ctx) return 0;
-    /* A revocation that lands after the last frame still fails the playback. */
+    /* Closing the endpoint connection removes the virtual gamepad and releases inputs. */
+    ojd_close_session(ctx);
+    /* Snapshot after the join: no thread can write these now, so a revocation
+     * that landed in the trailing idle gap is not lost to a racing tick. */
     pthread_mutex_lock(&ctx->lock);
     int failed = ctx->thread_failed;
     char note[256];
     snprintf(note, sizeof(note), "%s", ctx->fail_note);
     pthread_mutex_unlock(&ctx->lock);
-    /* Closing the endpoint connection removes the virtual gamepad and releases inputs. */
-    ojd_close_session(ctx);
     if (failed != 0) {
         if (note[0]) fprintf(stderr, "ojd: endpoint closed the feed: %s\n", note);
         else fprintf(stderr, "ojd: endpoint connection lost: %s\n", strerror(failed));

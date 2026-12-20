@@ -5,8 +5,8 @@ No OpenJoystickDriver installation is needed: the test speaks the documented
 endpoint wire protocol over an AF_UNIX socket in a temporary directory. It
 checks the HMAC token proof, FeedRequest profile, Frame mapping (buttons and
 dpad), KeepAlive during a >2 s idle gap, clean disconnect, token-file
-permissions, rejected-token diagnostics, mid-feed Status failures, and
-doctor's tokenless endpoint probe.
+permissions, rejected-token diagnostics, mid-feed and trailing-gap Status
+failures, and doctor's tokenless endpoint probe.
 """
 import hashlib
 import hmac
@@ -326,6 +326,37 @@ def main():
         check("E1008" in proc_fail.stderr and "The feed was revoked." in proc_fail.stderr,
               f"missing Status failure diagnostic: {proc_fail.stderr!r}")
         check(TOKEN not in proc_fail.stdout and TOKEN not in proc_fail.stderr,
+              "test token leaked into output")
+
+        # 5b. A revocation in the idle gap after the last frame fails at disconnect.
+        sock_gap = os.path.join(tmpdir, "ojd_gap.sock")
+        gap_endpoint = FakeEndpoint(sock_gap, "GameControllerCompatible", fail_after=2)
+        gap_endpoint.start()
+        check(gap_endpoint.ready.wait(5.0), "fake endpoint (trailing gap) did not start")
+        gap_scenario = os.path.join(tmpdir, "gap_scenario.jsonl")
+        with open(gap_scenario, "w", encoding="utf-8") as handle:
+            handle.write("\n".join([
+                '{"t":0.0,"op":"connect","index":0}',
+                '{"t":0.1,"op":"press","button":"A"}',
+                '{"t":0.5,"op":"release","button":"A"}',
+                '{"t":2.0,"op":"disconnect","index":0}',
+            ]) + "\n")
+        env_gap = os.environ.copy()
+        env_gap["PADRIG_OJD_SOCKET"] = sock_gap
+        env_gap["PADRIG_OJD_TOKEN"] = TOKEN
+        env_gap["PADRIG_OJD_TOKEN_NAME"] = "padrig"
+        proc_gap = subprocess.run(
+            [padrig, "play", "--scenario", gap_scenario, "--backend", "ojd",
+             "--realtime", "--quiet"],
+            env=env_gap, capture_output=True, text=True, timeout=20)
+        gap_endpoint.join(timeout=5.0)
+        check(not gap_endpoint.is_alive(), "fake endpoint (trailing gap) did not finish")
+        check(gap_endpoint.error is None,
+              f"fake endpoint (trailing gap) error: {gap_endpoint.error}")
+        check(proc_gap.returncode != 0, "a trailing-gap revocation should fail playback")
+        check("E1008" in proc_gap.stderr and "The feed was revoked." in proc_gap.stderr,
+              f"missing trailing-gap Status diagnostic: {proc_gap.stderr!r}")
+        check(TOKEN not in proc_gap.stdout and TOKEN not in proc_gap.stderr,
               "test token leaked into output")
 
         # 6. doctor probes the endpoint without a token and without sending Hello.
