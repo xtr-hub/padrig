@@ -1,5 +1,7 @@
 /* test_padrig.c: dependency-free unit tests for padrig core, scenario parser and backends. */
+#ifndef _WIN32
 #define _POSIX_C_SOURCE 200809L
+#endif
 #include "padrig/backend.h"
 #include "padrig/gamepad.h"
 #include "padrig/remap.h"
@@ -10,7 +12,16 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <io.h>
+#define unlink _unlink
+#define close _close
+/* No /tmp on Windows; tests run from the repo root and clean up after themselves. */
+#define PADRIG_TEST_TMP ""
+#else
 #include <unistd.h>
+#define PADRIG_TEST_TMP "/tmp/"
+#endif
 
 static int g_failures = 0;
 static int g_checks = 0;
@@ -27,14 +38,18 @@ static void write_all_fd(int fd, const char *s) {
     size_t n = strlen(s);
     size_t off = 0;
     while (off < n) {
+#ifdef _WIN32
+        int w = _write(fd, s + off, (unsigned int)(n - off));
+#else
         ssize_t w = write(fd, s + off, n - off);
+#endif
         if (w <= 0) break;
         off += (size_t)w;
     }
 }
 
 static int make_temp_with(const char *content, char *path, size_t cap) {
-    char tmpl[] = "/tmp/padrig_test_XXXXXX";
+    char tmpl[] = PADRIG_TEST_TMP "padrig_test_XXXXXX";
     int fd = mkstemp(tmpl);
     if (fd < 0) return -1;
     write_all_fd(fd, content);
@@ -562,7 +577,7 @@ static void test_scenario_apply(void) {
 
 static void test_backends(void) {
     CHECK(padrig_backend_count() >= 7);
-    int saw_inject = 0, saw_jsonl = 0, saw_udp = 0, saw_iohid = 0, saw_ojd = 0;
+    int saw_inject = 0, saw_jsonl = 0, saw_udp = 0, saw_iohid = 0, saw_ojd = 0, saw_vigem = 0;
     for (size_t i = 0; i < padrig_backend_count(); i++) {
         const padrig_backend_info_t *info = padrig_backend_info(i);
         CHECK(info && info->name && info->summary && info->spec_example);
@@ -572,8 +587,9 @@ static void test_backends(void) {
         if (strcmp(info->name, "udp") == 0) saw_udp = 1;
         if (strcmp(info->name, "iohid") == 0) saw_iohid = 1;
         if (strcmp(info->name, "ojd") == 0) saw_ojd = 1;
+        if (strcmp(info->name, "vigem") == 0) saw_vigem = 1;
     }
-    CHECK(saw_inject && saw_jsonl && saw_udp && saw_iohid && saw_ojd);
+    CHECK(saw_inject && saw_jsonl && saw_udp && saw_iohid && saw_ojd && saw_vigem);
     CHECK(padrig_backend_info(999) == NULL);
 
     char err[512];
@@ -598,9 +614,11 @@ static void test_backends(void) {
     CHECK(strstr(err, "cannot connect") != NULL);
     CHECK(padrig_backend_open("iohid:unexpected", err, sizeof(err)) == NULL);
     CHECK(strstr(err, "takes no argument") != NULL);
+    CHECK(padrig_backend_open("vigem:unexpected", err, sizeof(err)) == NULL);
+    CHECK(strstr(err, "takes no argument") != NULL);
 
     /* jsonl backend writes exact wire lines */
-    char outpath[] = "/tmp/padrig_jsonl_out_XXXXXX";
+    char outpath[] = PADRIG_TEST_TMP "padrig_jsonl_out_XXXXXX";
     int fd = mkstemp(outpath);
     CHECK(fd >= 0);
     if (fd >= 0) close(fd);
@@ -636,7 +654,7 @@ static void test_backends(void) {
     }
 
     /* dump backend trace */
-    char dumppath[] = "/tmp/padrig_dump_out_XXXXXX";
+    char dumppath[] = PADRIG_TEST_TMP "padrig_dump_out_XXXXXX";
     fd = mkstemp(dumppath);
     CHECK(fd >= 0);
     if (fd >= 0) close(fd);
@@ -760,6 +778,7 @@ static void test_ojd_crypto_and_frame(void) {
     CHECK(strstr(frame, "-0.0000") == NULL);
 }
 
+#ifndef _WIN32
 static void test_ojd_config_errors(void) {
     char err[512];
     char saved_token[256];
@@ -832,6 +851,18 @@ static void test_ojd_config_errors(void) {
     if (had_name) setenv("PADRIG_OJD_TOKEN_NAME", saved_name, 1); else unsetenv("PADRIG_OJD_TOKEN_NAME");
     if (had_socket) setenv("PADRIG_OJD_SOCKET", saved_socket, 1); else unsetenv("PADRIG_OJD_SOCKET");
 }
+#else
+static void test_ojd_config_errors(void) {
+    /* The Windows stub refuses every ojd spec; crypto and frame tests still run. */
+    char err[512];
+    CHECK(padrig_backend_open("ojd", err, sizeof(err)) == NULL);
+    CHECK(strstr(err, "only available on macOS") != NULL);
+    CHECK(padrig_backend_open("ojd:generic", err, sizeof(err)) == NULL);
+    char detail[512];
+    CHECK(padrig_ojd_probe(detail, sizeof(detail)) == -1);
+    CHECK(strstr(detail, "only available on macOS") != NULL);
+}
+#endif
 
 int main(void) {
     test_buttons();
