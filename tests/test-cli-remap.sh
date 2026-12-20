@@ -102,6 +102,12 @@ expect_rc 2 "$padrig" validate --scenario examples/press_a.jsonl \
     --remap-file "$tmp/empty.remap" --quiet
 grep -q 'empty remap specification' "$tmp/stderr" || fail "empty remap file diagnostic"
 
+# An embedded NUL must fail closed, not silently truncate the mapping at the NUL.
+printf 'A=B,B=A\000JUNK\n' >"$tmp/nul.remap"
+expect_rc 2 "$padrig" validate --scenario examples/press_a.jsonl \
+    --remap-file "$tmp/nul.remap" --quiet
+grep -q 'embedded NUL' "$tmp/stderr" || fail "NUL remap file diagnostic"
+
 # Failed remap leaves existing output intact.
 printf 'keep\n' >"$tmp/keep.jsonl"
 expect_rc 1 "$padrig" remap --scenario "$tmp/missing.jsonl" --remap 'A=B,B=A' \

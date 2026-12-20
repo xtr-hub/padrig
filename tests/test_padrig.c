@@ -366,6 +366,14 @@ static void test_event_format_json(void) {
     CHECK(padrig_event_format_json(&ev, buf, sizeof(buf)) == -1);
     ev.x = 0.0;
     ev.y = 0.0;
+    /* Subnormals are rejected by the parser, so format must refuse them too or
+     * its own output would not re-load (5e-324 is the smallest subnormal). */
+    ev.x = 5e-324;
+    CHECK(padrig_event_format_json(&ev, buf, sizeof(buf)) == -1);
+    ev.x = 0.0;
+    ev.time_s = 5e-324;
+    CHECK(padrig_event_format_json(&ev, buf, sizeof(buf)) == -1);
+    ev.time_s = 0.0;
     ev.type = PADRIG_EVENT_PRESS;
     ev.button = (padrig_button_t)99;
     CHECK(padrig_event_format_json(&ev, buf, sizeof(buf)) == -1);
@@ -613,6 +621,23 @@ static void test_scenario_errors(void) {
     CHECK(strstr(err, "finite") != NULL);
     unlink(path);
 
+    /* The format is JSON: strtod-lax tokens (hex, leading +, bare .5, trailing 5.,
+     * leading zeros) must be rejected even though strtod would accept them. */
+    const char *lax_numbers[] = { "0x10", "+1", ".5", "5.", "01", "0x1p2", "1e", "--1" };
+    for (size_t i = 0; i < sizeof(lax_numbers) / sizeof(lax_numbers[0]); ++i) {
+        char line[128];
+        snprintf(line, sizeof(line), "{\"t\":%s,\"op\":\"neutral\"}\n", lax_numbers[i]);
+        CHECK(make_temp_with(line, path, sizeof(path)) == 0);
+        CHECK(!padrig_scenario_load(path, &sc, err, sizeof(err)));
+        unlink(path);
+    }
+    /* Scientific notation and a plain fraction are valid JSON and still load. */
+    CHECK(make_temp_with("{\"t\":1e-3,\"op\":\"neutral\"}\n", path, sizeof(path)) == 0);
+    CHECK(padrig_scenario_load(path, &sc, err, sizeof(err)));
+    CHECK(sc.count == 1);
+    padrig_scenario_free(&sc);
+    unlink(path);
+
     /* Trigger values round half away from zero (exact decimal midpoints). */
     CHECK(make_temp_with("{\"t\":0,\"op\":\"trigger\",\"axis\":\"LT\",\"value\":0.5}\n",
                          path, sizeof(path)) == 0);
@@ -693,6 +718,20 @@ static void test_scenario_errors(void) {
     padrig_scenario_free(&sc);
     unlink(path);
 
+    /* Unsupported escapes fail closed rather than guessing a decoded value: \u
+     * would spell "A" in strict JSON, but padrig must reject it, not invent it. */
+    CHECK(make_temp_with("{\"t\":0,\"op\":\"press\",\"button\":\"\\u0041\"}\n",
+                         path, sizeof(path)) == 0);
+    CHECK(!padrig_scenario_load(path, &sc, err, sizeof(err)));
+    unlink(path);
+    CHECK(make_temp_with("{\"t\":0,\"op\":\"ne\\utral\"}\n", path, sizeof(path)) == 0);
+    CHECK(!padrig_scenario_load(path, &sc, err, sizeof(err)));
+    unlink(path);
+    CHECK(make_temp_with("{\"t\":0,\"op\":\"press\",\"button\":\"A\\xB\"}\n",
+                         path, sizeof(path)) == 0);
+    CHECK(!padrig_scenario_load(path, &sc, err, sizeof(err)));
+    unlink(path);
+
     /* An asymmetric escaped quote leaves a literal "button" inside a string value;
      * key extraction must still find the real top-level button, not the decoy. */
     CHECK(make_temp_with("{\"note\":\"\\\"button\":\"B\",\"op\":\"press\",\"button\":\"A\",\"t\":0.1}\n",
@@ -752,6 +791,55 @@ static void test_scenario_errors(void) {
         CHECK(padrig_scenario_load(path, &sc, err, sizeof(err)));
         CHECK(sc.count == 1);
         padrig_scenario_free(&sc);
+        unlink(path);
+    }
+    {
+        /* A BOM must not shrink the content cap: 4094 content bytes still loads. */
+        char big[4096 + 64];
+        size_t off = 3;
+        memcpy(big, "\xEF\xBB\xBF", 3);
+        memcpy(big + off, "{\"t\":0,\"op\":\"neutral\"}", 22); off += 22;
+        memset(big + off, ' ', 4094 - 22); off += 4094 - 22;
+        big[off++] = '\n';
+        CHECK(make_temp_bytes(big, off, path, sizeof(path)) == 0);
+        CHECK(padrig_scenario_load(path, &sc, err, sizeof(err)));
+        CHECK(sc.count == 1);
+        padrig_scenario_free(&sc);
+        unlink(path);
+    }
+    {
+        /* Over-cap content behind a BOM reports "line too long", not a truncated
+         * "unterminated JSON object". */
+        char big[4096 + 64];
+        size_t off = 3;
+        memcpy(big, "\xEF\xBB\xBF", 3);
+        memset(big + off, 'x', 4095); off += 4095;
+        CHECK(make_temp_bytes(big, off, path, sizeof(path)) == 0);
+        CHECK(!padrig_scenario_load(path, &sc, err, sizeof(err)));
+        CHECK(strstr(err, "line too long") != NULL);
+        unlink(path);
+    }
+    {
+        /* The cap used to be disabled by a BOM, letting a glued second event on
+         * the same physical line load as if it were a separate event. */
+        char big[4096 + 64];
+        size_t off = 3;
+        memcpy(big, "\xEF\xBB\xBF", 3);
+        memcpy(big + off, "{\"t\":0,\"op\":\"neutral\"}", 22); off += 22;
+        memset(big + off, ' ', 4092 - 22); off += 4092 - 22;
+        memcpy(big + off, "{\"t\":1,\"op\":\"neutral\"}\n", 23); off += 23;
+        CHECK(make_temp_bytes(big, off, path, sizeof(path)) == 0);
+        CHECK(!padrig_scenario_load(path, &sc, err, sizeof(err)));
+        CHECK(strstr(err, "line too long") != NULL);
+        unlink(path);
+    }
+    {
+        /* Without a BOM the same over-cap line is rejected identically. */
+        char big[4096 + 64];
+        memset(big, 'x', 4095);
+        CHECK(make_temp_bytes(big, 4095, path, sizeof(path)) == 0);
+        CHECK(!padrig_scenario_load(path, &sc, err, sizeof(err)));
+        CHECK(strstr(err, "line too long") != NULL);
         unlink(path);
     }
 }
@@ -1086,6 +1174,70 @@ static void test_inject_loopback(void) {
     unlink(path);
 }
 
+static void test_sleep_ms(unsigned ms) {
+#ifdef _WIN32
+    Sleep(ms);
+#else
+    struct timeval tv;
+    tv.tv_sec = ms / 1000;
+    tv.tv_usec = (long)(ms % 1000) * 1000;
+    select(0, NULL, NULL, NULL, &tv);
+#endif
+}
+
+/* A peer that closes mid-playback must surface as a write failure (rc!=0), not a
+ * silent success. The first send after close can still land in the kernel buffer,
+ * so retry until the reset propagates; a closed peer cannot absorb sends forever,
+ * and the bound keeps a regression from hanging the suite. */
+static void test_inject_peer_close(void) {
+    char path[] = PADRIG_TEST_TMP "padrig_inject_close_XXXXXX";
+    char err[512], spec[300], line[512];
+    int fd = mkstemp(path);
+    CHECK(fd >= 0);
+    if (fd < 0) return;
+    close(fd);
+    unlink(path);
+    CHECK(padrig_socket_startup() == 0);
+    padrig_socket_t ls = socket(AF_UNIX, SOCK_STREAM, 0);
+    CHECK(ls != PADRIG_SOCKET_INVALID);
+    if (ls == PADRIG_SOCKET_INVALID) { padrig_socket_cleanup(); return; }
+    struct sockaddr_un un;
+    memset(&un, 0, sizeof(un));
+    un.sun_family = AF_UNIX;
+    snprintf(un.sun_path, sizeof(un.sun_path), "%s", path);
+    CHECK(bind(ls, (struct sockaddr *)&un, (socklen_t)sizeof(un)) == 0);
+    CHECK(listen(ls, 1) == 0);
+    snprintf(spec, sizeof(spec), "inject:%s", path);
+    padrig_backend_t *b = padrig_backend_open(spec, err, sizeof(err));
+    CHECK(b != NULL);
+    padrig_socket_t peer = PADRIG_SOCKET_INVALID;
+    if (b) {
+        peer = accept(ls, NULL, NULL);
+        CHECK(peer != PADRIG_SOCKET_INVALID);
+    }
+    if (b && peer != PADRIG_SOCKET_INVALID) {
+        padrig_device_t dev;
+        padrig_device_init(&dev, 0);
+        padrig_device_connect(&dev, true);
+        CHECK(padrig_backend_connect(b, 0.0, &dev) == 0);
+        CHECK(recv_until_newline(peer, line, sizeof(line)) > 0); /* gpd_connect */
+        padrig_socket_close(peer);
+        peer = PADRIG_SOCKET_INVALID;
+        int failed = 0;
+        for (int i = 0; i < 500 && !failed; ++i) {
+            padrig_device_set_button(&dev, (padrig_button_t)(i % (int)PADRIG_BUTTON_COUNT), true);
+            if (padrig_backend_update(b, 0.1 + i * 0.001, &dev) != 0) failed = 1;
+            else test_sleep_ms(1);
+        }
+        CHECK(failed);
+    }
+    if (b) padrig_backend_close(b);
+    if (peer != PADRIG_SOCKET_INVALID) padrig_socket_close(peer);
+    padrig_socket_close(ls);
+    padrig_socket_cleanup();
+    unlink(path);
+}
+
 static void bytes_to_hex(const uint8_t *bytes, size_t len, char *out) {
     static const char kHex[] = "0123456789abcdef";
     for (size_t i = 0; i < len; ++i) {
@@ -1119,6 +1271,31 @@ static void test_ojd_crypto_and_frame(void) {
     memset(key20, 0x0b, sizeof(key20));
     padrig_ojd_hmac_sha256_hex(key20, sizeof(key20), (const uint8_t *)"Hi There", 8, out_hex);
     CHECK(strcmp(out_hex, "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7") == 0);
+
+    /* A 112-byte message streams through more than one full 64-byte block. */
+    const char *sha_long =
+        "abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmno"
+        "ijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu";
+    padrig_ojd_sha256((const uint8_t *)sha_long, strlen(sha_long), digest);
+    bytes_to_hex(digest, sizeof(digest), hex);
+    CHECK(strcmp(hex, "cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1") == 0);
+
+    /* RFC 4231 test case 3: 20-byte key, 50-byte data. */
+    uint8_t key_aa[20];
+    memset(key_aa, 0xaa, sizeof(key_aa));
+    uint8_t data_dd[50];
+    memset(data_dd, 0xdd, sizeof(data_dd));
+    padrig_ojd_hmac_sha256_hex(key_aa, sizeof(key_aa), data_dd, sizeof(data_dd), out_hex);
+    CHECK(strcmp(out_hex, "773ea91e36800e46854db8ebd09181a72959098b3ef8c122d9635514ced565fe") == 0);
+
+    /* RFC 4231 test case 6: a 131-byte key exceeds the 64-byte block, so the key
+     * is hashed before use (exercises the long-key path). */
+    uint8_t key_long[131];
+    memset(key_long, 0xaa, sizeof(key_long));
+    const char *case6 = "Test Using Larger Than Block-Size Key - Hash Key First";
+    padrig_ojd_hmac_sha256_hex(key_long, sizeof(key_long),
+                             (const uint8_t *)case6, strlen(case6), out_hex);
+    CHECK(strcmp(out_hex, "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54") == 0);
 
     /* OJD token proof vector: key = SHA256(token), message uses empty origin/port lines. */
     padrig_ojd_sha256((const uint8_t *)"ojd_test_token", 14, digest);
@@ -1279,6 +1456,7 @@ int main(void) {
     test_udp_loopback();
     test_udp_loopback_ipv6();
     test_inject_loopback();
+    test_inject_peer_close();
     test_ojd_crypto_and_frame();
     test_ojd_config_errors();
     if (g_failures == 0) {
