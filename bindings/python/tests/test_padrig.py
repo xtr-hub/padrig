@@ -178,6 +178,23 @@ class PadrigBindingTests(unittest.TestCase):
         self.assertEqual(len(out.splitlines()), 16)
         self.assertEqual(err, "")
 
+    def test_popen_decodes_utf8_not_locale(self):
+        # The CLI echoes scenario content as raw UTF-8; popen must decode it like
+        # run() does, not with the locale (cp936/strict kills the reader thread).
+        bad = self.tmpdir / "nonascii.jsonl"
+        bad.write_text('{"t":0,"op":"press","button":"\u20ac"}\n', encoding="utf-8")
+        proc = CLIENT.popen(
+            ["validate", "--scenario", str(bad)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        enc = proc.stdout.encoding.lower().replace("-", "").replace("_", "")
+        self.assertEqual(enc, "utf8")
+        out, err = proc.communicate(timeout=10)
+        self.assertIsNotNone(err)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("\u20ac", err)
+
     def test_binary_not_found(self):
         missing = padrig.Padrig(self.tmpdir / "no-such-padrig")
         with self.assertRaises(padrig.PadrigNotFoundError):
@@ -199,6 +216,29 @@ class PadrigBindingTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn(secret, result.stdout)
         self.assertNotIn(secret, result.stderr)
+
+    def test_timeout_raises_padrig_timeout_error(self):
+        # --loop --realtime runs until terminated; a short timeout must trip it.
+        with self.assertRaises(padrig.PadrigTimeoutError) as ctx:
+            CLIENT.play(
+                REPO / "examples" / "press_a.jsonl",
+                backend="null", loop=True, realtime=True, timeout=0.3,
+            )
+        err = ctx.exception
+        self.assertIsInstance(err, padrig.PadrigError)
+        self.assertEqual(err.timeout, 0.3)
+        self.assertIn("timed out", str(err))
+
+    def test_non_string_args_rejected(self):
+        with self.assertRaises(TypeError):
+            CLIENT.run(["version", None])
+        with self.assertRaises(TypeError):
+            CLIENT.run(["version", {"a": 1}])
+
+    def test_bad_cwd_is_not_a_missing_binary(self):
+        with self.assertRaises(FileNotFoundError) as ctx:
+            CLIENT.run(["version"], cwd=self.tmpdir / "no-such-dir")
+        self.assertNotIsInstance(ctx.exception, padrig.PadrigNotFoundError)
 
 
 if __name__ == "__main__":

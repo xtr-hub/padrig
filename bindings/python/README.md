@@ -69,7 +69,10 @@ stdout, stderr = proc.communicate()
 returns the CLI version line, for example `padrig 0.1.0`; `popen()` returns a
 `subprocess.Popen`. Non-zero exits raise `PadrigError` unless you pass
 `check=False`; the error has `.returncode`, `.stdout`, `.stderr`, and `.result`.
-Missing binaries raise `PadrigNotFoundError`.
+Missing binaries raise `PadrigNotFoundError`. Pass `timeout=` (seconds) to bound
+a call; on expiry the CLI gets SIGTERM and a short grace to close its backend,
+then SIGKILL, and `PadrigTimeoutError` (a `PadrigError` subclass) is raised with
+the partial output regardless of `check`.
 
 The child inherits environment variables such as `PADRIG_OJD_TOKEN`; errors
 include the command's stdout and stderr. Passing `env=` to `popen()` replaces

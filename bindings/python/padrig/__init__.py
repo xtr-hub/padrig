@@ -7,6 +7,7 @@ The classes and helpers below mirror the CLI commands and raise
 
 from __future__ import annotations
 
+import errno
 import os
 import shutil
 import subprocess
@@ -18,6 +19,7 @@ __all__ = [
     "Padrig",
     "PadrigError",
     "PadrigNotFoundError",
+    "PadrigTimeoutError",
     "__version__",
     "default_binary",
     "demo",
@@ -32,6 +34,9 @@ __all__ = [
 __version__ = "0.1.0"
 
 PathLike = Union[str, "os.PathLike[str]"]
+
+# After SIGTERM, give the CLI this long to close its backend cleanly before SIGKILL.
+_TIMEOUT_GRACE_S = 0.5
 
 
 class PadrigNotFoundError(FileNotFoundError):
@@ -66,6 +71,37 @@ class PadrigError(RuntimeError):
         self.stderr = result.stderr
 
 
+class PadrigTimeoutError(PadrigError):
+    """Raised when ``timeout`` (seconds) elapses before padrig exits.
+
+    A subclass of :class:`PadrigError`, so ``except PadrigError`` catches it too.
+    The CLI is sent SIGTERM and given a short grace to close its backend before
+    SIGKILL; ``result`` holds whatever output was captured and the exit code.
+    """
+
+    def __init__(self, args: Sequence[str], result: CommandResult, timeout: float) -> None:
+        super().__init__(args, result)
+        self.timeout = timeout
+        detail = result.stderr.strip() or result.stdout.strip() or "no output"
+        self.args = (
+            f"padrig {' '.join(args)} timed out after {timeout}s "
+            f"(exit {result.returncode}): {detail}",
+        )
+
+
+def _not_found(binary: str, exc: OSError) -> "PadrigNotFoundError":
+    return PadrigNotFoundError(f"cannot execute padrig binary {binary!r}: {exc}")
+
+
+def _spawn_error(binary: str, exc: OSError) -> OSError:
+    """ENOENT/EACCES on the binary itself means it is missing/unexecutable; the
+    same errno from a bad cwd is a different problem and must not masquerade as
+    a missing binary (matches the Node wrapper)."""
+    if exc.errno in (errno.ENOENT, errno.EACCES) and exc.filename in (None, binary):
+        return _not_found(binary, exc)
+    return exc
+
+
 def _path_arg(value: PathLike) -> str:
     return os.fspath(value)
 
@@ -97,8 +133,12 @@ def _command_line(binary: str, args: Sequence[Any]) -> List[str]:
     for arg in args:
         if isinstance(arg, os.PathLike):
             converted.append(os.fspath(arg))
-        else:
+        elif isinstance(arg, (str, int, float, bool)):
             converted.append(str(arg))
+        else:
+            raise TypeError(
+                f"padrig arguments must be str, numbers or paths, got {type(arg).__name__}"
+            )
     return [binary] + converted
 
 
@@ -138,33 +178,53 @@ class Padrig:
         cwd: Optional[PathLike] = None,
         env: Optional[Mapping[str, str]] = None,
     ) -> CommandResult:
-        """Run ``padrig`` with raw arguments and capture UTF-8 output."""
+        """Run ``padrig`` with raw arguments and capture UTF-8 output.
+
+        ``timeout`` is in seconds. On expiry the CLI gets SIGTERM and a short
+        grace to close its backend cleanly, then SIGKILL, and
+        :class:`PadrigTimeoutError` is raised regardless of ``check``.
+        """
 
         binary = self.binary
         cmd = _command_line(binary, args)
+        cwd_path = _path_arg(cwd) if cwd is not None else None
+        if cwd_path is not None and not os.path.isdir(cwd_path):
+            raise FileNotFoundError(errno.ENOENT, "cwd does not exist", cwd_path)
         try:
-            proc = subprocess.run(
+            proc = subprocess.Popen(
                 cmd,
-                check=False,
                 shell=False,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                timeout=timeout,
-                cwd=_path_arg(cwd) if cwd is not None else None,
+                cwd=cwd_path,
                 env=dict(env) if env is not None else None,
             )
         except OSError as exc:
-            raise PadrigNotFoundError(
-                f"cannot execute padrig binary {binary!r}: {exc}"
-            ) from exc
+            raise _spawn_error(binary, exc) from exc
+        try:
+            out, errout = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            proc.terminate()
+            try:
+                out, errout = proc.communicate(timeout=_TIMEOUT_GRACE_S)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                out, errout = proc.communicate()
+            result = CommandResult(
+                args=tuple(str(a) for a in args),
+                returncode=proc.returncode,
+                stdout=out or "",
+                stderr=errout or "",
+            )
+            raise PadrigTimeoutError(result.args, result, timeout) from None
         result = CommandResult(
             args=tuple(str(a) for a in args),
             returncode=proc.returncode,
-            stdout=proc.stdout,
-            stderr=proc.stderr,
+            stdout=out,
+            stderr=errout,
         )
         if check and proc.returncode != 0:
             raise PadrigError(result.args, result)
@@ -179,12 +239,14 @@ class Padrig:
 
         binary = self.binary
         cmd = _command_line(binary, args)
+        # Match run(): the CLI emits UTF-8, so never fall back to the locale
+        # (cp936/strict on Windows kills the reader thread on non-ASCII content).
+        kwargs.setdefault("encoding", "utf-8")
+        kwargs.setdefault("errors", "replace")
         try:
             return subprocess.Popen(cmd, text=True, shell=False, **kwargs)
         except OSError as exc:
-            raise PadrigNotFoundError(
-                f"cannot execute padrig binary {binary!r}: {exc}"
-            ) from exc
+            raise _spawn_error(binary, exc) from exc
 
     def version(self, *, timeout: Optional[float] = None) -> str:
         """Return the version string printed by ``padrig version``."""
