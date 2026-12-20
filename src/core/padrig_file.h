@@ -13,15 +13,17 @@
 #include <windows.h>
 #include <stdlib.h>
 static inline FILE *padrig_fopen(const char *path, const char *mode) {
-    int wn = MultiByteToWideChar(CP_UTF8, 0, path, -1, NULL, 0);
-    int mn = MultiByteToWideChar(CP_UTF8, 0, mode, -1, NULL, 0);
+    /* MB_ERR_INVALID_CHARS fails closed on malformed UTF-8 instead of silently
+     * substituting U+FFFD and opening a different file than the caller named. */
+    int wn = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
+    int mn = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, mode, -1, NULL, 0);
     if (wn <= 0 || mn <= 0) return NULL;
     wchar_t *wp = malloc((size_t)wn * sizeof(wchar_t));
     wchar_t *wm = malloc((size_t)mn * sizeof(wchar_t));
     FILE *fp = NULL;
     if (wp && wm) {
-        MultiByteToWideChar(CP_UTF8, 0, path, -1, wp, wn);
-        MultiByteToWideChar(CP_UTF8, 0, mode, -1, wm, mn);
+        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wp, wn);
+        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, mode, -1, wm, mn);
         fp = _wfopen(wp, wm);
     }
     free(wp);
