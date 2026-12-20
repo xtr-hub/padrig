@@ -1,5 +1,7 @@
 /* backend.c: backend registry, spec parsing and dispatch helpers. */
+#ifndef _WIN32
 #define _POSIX_C_SOURCE 200809L
+#endif
 #include "padrig/backend.h"
 #include "backend_internal.h"
 
@@ -21,6 +23,11 @@ static const backend_entry_t kBackends[] = {
     {"udp",    "wire JSON datagrams to host:port (udp:127.0.0.1:9876)",   "udp:127.0.0.1:9876"},
     {"inject", "wire JSON lines to a UNIX stream socket (inject:/path)",  "inject:/tmp/padrig.sock"},
     {"ojd",    "macOS virtual gamepad via OpenJoystickDriver endpoint",   "ojd:game-controller-compatible"},
+#ifdef _WIN32
+    {"vigem",  "virtual Xbox 360 pad via the ViGEmBus driver",            "vigem"},
+#else
+    {"vigem",  "virtual Xbox 360 pad (Windows only; unavailable here)",   "vigem"},
+#endif
 #if defined(__APPLE__) && defined(PADRIG_WITH_IOHID)
     {"iohid",  "experimental virtual HID gamepad via IOHIDUserDevice",    "iohid"},
 #else
@@ -108,6 +115,18 @@ padrig_backend_t *padrig_backend_open(const char *spec, char *err, size_t errcap
             return NULL;
         }
         return padrig_backend_ojd_open(colon ? arg : NULL, err, errcap);
+    }
+    if (namelen == 5 && strncmp(spec, "vigem", 5) == 0) {
+        if (colon) {
+            set_err(err, errcap, "vigem backend takes no argument (got \"%s\")", arg);
+            return NULL;
+        }
+#ifdef _WIN32
+        return padrig_backend_vigem_open(err, errcap);
+#else
+        set_err(err, errcap, "vigem backend is only available on Windows (ViGEmBus)");
+        return NULL;
+#endif
     }
     if (namelen == 5 && strncmp(spec, "iohid", 5) == 0) {
         if (colon) {

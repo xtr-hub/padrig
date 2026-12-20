@@ -27,7 +27,7 @@ typedef struct {
 } padrig_backend_info_t;
 
 /* Create a backend from a spec such as "dump", "jsonl:out.jsonl",
- * "udp:127.0.0.1:9876", "ojd[:profile]", "iohid" or "null". */
+ * "udp:127.0.0.1:9876", "ojd[:profile]", "vigem", "iohid" or "null". */
 padrig_backend_t *padrig_backend_open(const char *spec, char *err, size_t errcap);
 
 /* Dispatch helpers; return 0 on success, non-zero on failure. */
@@ -52,6 +52,11 @@ padrig_backend_t *padrig_backend_udp_open(const char *target, char *err, size_t 
 padrig_backend_t *padrig_backend_iohid_open(const padrig_device_t *initial, char *err, size_t errcap);
 padrig_backend_t *padrig_backend_inject_open(const char *target, char *err, size_t errcap);
 padrig_backend_t *padrig_backend_ojd_open(const char *profile, char *err, size_t errcap);
+#ifdef _WIN32
+padrig_backend_t *padrig_backend_vigem_open(char *err, size_t errcap);
+/* Readiness check for `padrig doctor`; returns 0 when the bus answers. */
+int padrig_vigem_probe(char *detail, size_t detailcap);
+#endif
 
 /* Allocate/free a backend shell. Defined in backend.c. */
 padrig_backend_t *padrig_backend_new(const padrig_backend_ops_t *ops, void *ctx);
