@@ -1,5 +1,7 @@
 /* main.c: padrig command-line interface (argument parsing, orchestration, timing). */
+#ifndef _WIN32
 #define _POSIX_C_SOURCE 200809L
+#endif
 #include "padrig/padrig.h"
 #include "../backends/backend_ojd.h"
 
@@ -13,6 +15,13 @@
 #include <string.h>
 #include <sys/types.h>
 #include <time.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <mmsystem.h>
+#include <io.h>
+#include <fcntl.h>
+#endif
 
 typedef struct {
     int realtime;
@@ -30,7 +39,7 @@ static void on_stop_signal(int sig) {
 
 static void usage(FILE *out) {
     fprintf(out,
-        "padrig %s: Virtual Gamepad Lab for macOS and Linux\n"
+        "padrig %s: Virtual Gamepad Lab for macOS, Linux and Windows\n"
         "\n"
         "Usage:\n"
         "  padrig backends\n"
@@ -73,31 +82,52 @@ static void usage(FILE *out) {
         "  udp:host:port      wire JSON datagrams over UDP\n"
         "  inject:/path       wire JSON lines to a UNIX stream socket\n"
         "  ojd[:profile]      macOS virtual gamepad via OpenJoystickDriver endpoint\n"
+        "  vigem              virtual Xbox 360 pad via ViGEmBus (Windows)\n"
         "  iohid              experimental virtual HID gamepad (macOS, entitlement required)\n"
         "  null               discard events\n",
         PADRIG_VERSION);
 }
 
-/* Returns 0 on success, -1 when target_s is outside timespec range. */
-static int sleep_until(const struct timespec *start, double target_s) {
+static int64_t monotonic_ns(void) {
+#ifdef _WIN32
+    LARGE_INTEGER freq, now;
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&now);
+    int64_t sec = now.QuadPart / freq.QuadPart;
+    int64_t rem = now.QuadPart % freq.QuadPart;
+    return sec * 1000000000LL + rem * 1000000000LL / freq.QuadPart;
+#else
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (int64_t)now.tv_sec * 1000000000LL + (int64_t)now.tv_nsec;
+#endif
+}
+
+/* Returns 0 on success, -1 when target_s is out of range. */
+static int sleep_until(int64_t start_ns, double target_s) {
     if (g_stop_signal) return 0;
     if (target_s <= 0.0) return 0;
     if (!isfinite(target_s) || target_s > 9.0e9) return -1;
-    int64_t start_ns = (int64_t)start->tv_sec * 1000000000LL + (int64_t)start->tv_nsec;
     double target_ns_d = (double)start_ns + target_s * 1e9;
     if (!isfinite(target_ns_d) || target_ns_d > (double)INT64_MAX) return -1;
     int64_t target_ns = start_ns + (int64_t)(target_s * 1e9);
     for (;;) {
         if (g_stop_signal) break;
-        struct timespec now;
-        if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return -1;
-        int64_t now_ns = (int64_t)now.tv_sec * 1000000000LL + (int64_t)now.tv_nsec;
+        int64_t now_ns = monotonic_ns();
         if (now_ns >= target_ns) break;
         int64_t diff = target_ns - now_ns;
+#ifdef _WIN32
+        /* Chunked Sleep keeps Ctrl-C responsive even without timeBeginPeriod. */
+        DWORD ms = (DWORD)(diff / 1000000LL);
+        if (ms > 50) ms = 50;
+        if (ms == 0) ms = 1;
+        Sleep(ms);
+#else
         struct timespec req;
         req.tv_sec = (time_t)(diff / 1000000000LL);
         req.tv_nsec = (long)(diff % 1000000000LL);
         if (nanosleep(&req, NULL) != 0 && errno != EINTR) return -1;
+#endif
     }
     return 0;
 }
@@ -113,6 +143,29 @@ static const char *opt_value(int argc, char **argv, int *i, const char *name) {
     }
     return NULL;
 }
+
+#ifdef _WIN32
+/* MSVCRT has no getline; remap files are small, so fgetc is plenty. */
+static long padrig_getline(char **line, size_t *cap, FILE *fp) {
+    size_t len = 0;
+    int c;
+    while ((c = fgetc(fp)) != EOF) {
+        if (len + 2 > *cap) {
+            size_t ncap = *cap ? *cap * 2 : 128;
+            char *grown = realloc(*line, ncap);
+            if (!grown) return -1;
+            *line = grown;
+            *cap = ncap;
+        }
+        (*line)[len++] = (char)c;
+        if (c == '\n') break;
+    }
+    if (len == 0) return -1;
+    (*line)[len] = '\0';
+    return (long)len;
+}
+#define getline padrig_getline
+#endif
 
 static char *read_remap_file(const char *path, char *err, size_t errcap) {
     FILE *fp = fopen(path, "r");
@@ -266,18 +319,18 @@ static int cmd_validate(int argc, char **argv) {
 static int run_playback(padrig_backend_t *backend, const char *backend_spec,
                         const padrig_scenario_t *sc, const padrig_remap_t *remap,
                         const play_options_t *opts) {
-    struct sigaction sa, old_int, old_term;
-    memset(&sa, 0, sizeof(sa));
-    sa.sa_handler = on_stop_signal;
-    sigemptyset(&sa.sa_mask);
     g_stop_signal = 0;
-    int saved_int = sigaction(SIGINT, &sa, &old_int) == 0;
-    int saved_term = sigaction(SIGTERM, &sa, &old_term) == 0;
+    void (*old_int)(int) = signal(SIGINT, on_stop_signal);
+    void (*old_term)(int) = signal(SIGTERM, on_stop_signal);
+    int saved_int = old_int != SIG_ERR;
+    int saved_term = old_term != SIG_ERR;
 
     padrig_device_t dev;
     padrig_device_init(&dev, 0);
-    struct timespec start;
-    clock_gettime(CLOCK_MONOTONIC, &start);
+    int64_t start_ns = monotonic_ns();
+#ifdef _WIN32
+    timeBeginPeriod(1);
+#endif
 
     double duration = scenario_has_duration(sc) ? sc->events[sc->count - 1].time_s : 0.0;
     double base = 0.0;
@@ -316,7 +369,7 @@ static int run_playback(padrig_backend_t *backend, const char *backend_spec,
             }
             const padrig_event_t *ev = &mapped;
             if (opts->realtime) {
-                if (sleep_until(&start, ev->time_s / opts->speed) != 0) {
+                if (sleep_until(start_ns, ev->time_s / opts->speed) != 0) {
                     if (!g_stop_signal) {
                         fprintf(stderr,
                                 "padrig: realtime delay is out of range at t=%.3fs (event #%zu)\n",
@@ -376,8 +429,11 @@ static int run_playback(padrig_backend_t *backend, const char *backend_spec,
 
     padrig_backend_close(backend);
     int stop_sig = (int)g_stop_signal;
-    if (saved_int) sigaction(SIGINT, &old_int, NULL);
-    if (saved_term) sigaction(SIGTERM, &old_term, NULL);
+#ifdef _WIN32
+    timeEndPeriod(1);
+#endif
+    if (saved_int) signal(SIGINT, old_int);
+    if (saved_term) signal(SIGTERM, old_term);
 
     if (!opts->quiet) {
         if (rc == 0 && stop_sig != 0) {
@@ -627,7 +683,7 @@ static int cmd_remap(int argc, char **argv) {
     const char *dest = to_stdout ? "stdout" : output;
     FILE *fp = stdout;
     if (!to_stdout) {
-        fp = fopen(output, "w");
+        fp = fopen(output, "wb");
         if (!fp) {
             fprintf(stderr, "padrig: cannot open %s for writing: %s\n", output, strerror(errno));
             padrig_scenario_free(&sc);
@@ -912,11 +968,21 @@ static int cmd_doctor(void) {
     } else {
         printf("  ojd token       : not configured (docs/backends.md)\n");
     }
+#ifdef _WIN32
+    char vigem_detail[512];
+    (void)padrig_vigem_probe(vigem_detail, sizeof(vigem_detail));
+    printf("  vigem bus       : %s\n", vigem_detail);
+#endif
     printf("doctor: basic checks passed\n");
     return 0;
 }
 
 int main(int argc, char **argv) {
+#ifdef _WIN32
+    /* MSVCRT text mode would turn wire \n into \r\n; keep output byte-exact. */
+    _setmode(_fileno(stdout), _O_BINARY);
+    _setmode(_fileno(stderr), _O_BINARY);
+#endif
     if (argc < 2) {
         usage(stderr);
         return 2;
