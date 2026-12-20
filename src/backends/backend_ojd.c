@@ -4,6 +4,7 @@
  * PADRIG_OJD_SOCKET.
  * Spec: "ojd" or "ojd:<profile>".
  */
+#ifndef _WIN32
 #define _POSIX_C_SOURCE 200809L
 #if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
 #define _DARWIN_C_SOURCE 1
@@ -11,25 +12,28 @@
 #if defined(__linux__) && !defined(_GNU_SOURCE)
 #define _GNU_SOURCE 1
 #endif
+#endif
 #include "padrig/backend.h"
 #include "backend_ojd.h"
 
-#include <errno.h>
-#include <fcntl.h>
-#include <poll.h>
-#include <pthread.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <pthread.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
+#endif
 
 #define PADRIG_OJD_API "openjoystickdriver/v1alpha6"
 #define PADRIG_OJD_LINE_MAX 4096
@@ -303,6 +307,8 @@ int padrig_ojd_format_frame(const padrig_device_t *device, char *buf, size_t cap
         return -1;
     return (int)used;
 }
+
+#ifndef _WIN32
 
 /* Minimal JSON field extraction for endpoint control lines. */
 
@@ -1138,3 +1144,23 @@ padrig_backend_t *padrig_backend_ojd_open(const char *profile_arg, char *err, si
     }
     return backend;
 }
+
+#else /* _WIN32 */
+
+/* OpenJoystickDriver is a macOS app, so Windows gets a plain refusal rather
+ * than a handshake that can never succeed. Crypto and frame formatting above
+ * stay portable for the unit tests. */
+
+int padrig_ojd_probe(char *detail, size_t detailcap) {
+    snprintf(detail, detailcap, "ojd is only available on macOS (OpenJoystickDriver)");
+    return -1;
+}
+
+padrig_backend_t *padrig_backend_ojd_open(const char *profile_arg, char *err, size_t errcap) {
+    (void)profile_arg;
+    snprintf(err, errcap,
+             "ojd backend is only available on macOS; on Windows use --backend vigem");
+    return NULL;
+}
+
+#endif /* _WIN32 */
