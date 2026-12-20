@@ -5,7 +5,7 @@
   "description": "One JSON object per line. Blank lines and lines whose first non-space character is '#' are ignored. Timestamps must be non-negative and non-decreasing.",
   "type": "object",
   "required": ["t", "op"],
-  "additionalProperties": false,
+  "additionalProperties": true,
   "properties": {
     "t": {
       "type": "number",

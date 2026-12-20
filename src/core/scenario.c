@@ -114,9 +114,54 @@ void padrig_scenario_free(padrig_scenario_t *scenario) {
     scenario->capacity = 0;
 }
 
+/* Scenarios are one flat object per line. Reject nesting, leading/trailing
+ * garbage, and unterminated objects so a stray nested key cannot shadow a real
+ * one (e.g. {"extra":{"button":"B"},...,"button":"A"} pressing B). */
+static bool validate_flat_object(const char *line, int lineno, char *err, size_t errcap) {
+    const char *p = skip_ws(line);
+    if (*p != '{') {
+        set_error(err, errcap, "line %d: expected a single flat JSON object", lineno);
+        return false;
+    }
+    int depth = 0;
+    bool in_str = false, esc = false;
+    const char *end = NULL;
+    for (const char *q = p; *q; ++q) {
+        char c = *q;
+        if (in_str) {
+            if (esc) esc = false;
+            else if (c == '\\') esc = true;
+            else if (c == '"') in_str = false;
+            continue;
+        }
+        if (c == '"') { in_str = true; continue; }
+        if (c == '{') {
+            if (++depth > 1) {
+                set_error(err, errcap, "line %d: nested objects are not allowed (scenarios are flat)",
+                          lineno);
+                return false;
+            }
+        } else if (c == '}') {
+            if (--depth == 0) { end = q; break; }
+        }
+    }
+    if (!end) {
+        set_error(err, errcap, "line %d: unterminated JSON object", lineno);
+        return false;
+    }
+    for (const char *q = end + 1; *q; ++q) {
+        if (!isspace((unsigned char)*q)) {
+            set_error(err, errcap, "line %d: unexpected content after the JSON object", lineno);
+            return false;
+        }
+    }
+    return true;
+}
+
 static bool parse_line(const char *line, int lineno, padrig_event_t *ev, char *err,
                        size_t errcap) {
     memset(ev, 0, sizeof(*ev));
+    if (!validate_flat_object(line, lineno, err, errcap)) return false;
     char op[32];
     int t_rc = get_number(line, "t", &ev->time_s);
     if (t_rc != 1) {
@@ -251,7 +296,7 @@ bool padrig_scenario_load(const char *path, padrig_scenario_t *out, char *err, s
     while (fgets(line, sizeof(line), fp)) {
         ++lineno;
         size_t line_len = strlen(line);
-        if (line_len == sizeof(line) - 1 && line[line_len - 1] != '\n' && !feof(fp)) {
+        if (line_len == sizeof(line) - 1 && line[line_len - 1] != '\n') {
             set_error(err, errcap, "line %d: line too long (max %zu bytes)",
                       lineno, sizeof(line) - 2);
             fclose(fp);
@@ -302,7 +347,7 @@ void padrig_scenario_apply(const padrig_event_t *event, padrig_device_t *device,
 
     switch (event->type) {
         case PADRIG_EVENT_CONNECT:
-            device->index = event->index;
+            device->index = (event->index < 0 || event->index > 3) ? 0 : event->index;
             padrig_device_connect(device, true);
             break;
         case PADRIG_EVENT_DISCONNECT:

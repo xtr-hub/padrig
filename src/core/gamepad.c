@@ -166,8 +166,11 @@ void padrig_device_neutral(padrig_device_t *device) {
     padrig_state_reset(&device->state);
 }
 
-static int format_checked(size_t cap, int n) {
-    if (n < 0 || (size_t)n >= cap) return -1;
+static int format_checked(char *buf, size_t cap, int n) {
+    if (n < 0 || (size_t)n >= cap) {
+        if (buf && cap > 0) buf[0] = '\0';
+        return -1;
+    }
     return n;
 }
 
@@ -183,19 +186,19 @@ int padrig_device_format_gpd_update(const padrig_device_t *device, char *buf, si
                      (unsigned)device->state.right_trigger,
                      (int)device->state.left_x, (int)device->state.left_y,
                      (int)device->state.right_x, (int)device->state.right_y);
-    return format_checked(cap, n);
+    return format_checked(buf, cap, n);
 }
 
 int padrig_device_format_gpd_connect(const padrig_device_t *device, char *buf, size_t cap) {
     if (!device || !buf || cap == 0) return -1;
     int n = snprintf(buf, cap, "{\"action\":\"gpd_connect\",\"index\":%d}", device->index);
-    return format_checked(cap, n);
+    return format_checked(buf, cap, n);
 }
 
 int padrig_device_format_gpd_disconnect(const padrig_device_t *device, char *buf, size_t cap) {
     if (!device || !buf || cap == 0) return -1;
     int n = snprintf(buf, cap, "{\"action\":\"gpd_disconnect\",\"index\":%d}", device->index);
-    return format_checked(cap, n);
+    return format_checked(buf, cap, n);
 }
 
 bool padrig_state_equal(const padrig_state_t *a, const padrig_state_t *b) {
