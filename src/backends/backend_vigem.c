@@ -7,6 +7,8 @@
 
 #include "padrig/backend.h"
 
+#include <limits.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -80,6 +82,14 @@ typedef struct {
     int plugged;
 } vigem_ctx_t;
 
+static void set_err(char *err, size_t errcap, const char *fmt, ...) {
+    if (!err || errcap == 0) return;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(err, errcap, fmt, ap);
+    va_end(ap);
+}
+
 /* All bus IOCTLs are overlapped, like the reference client. Returns 0 on
  * success; on failure GetLastError() holds the win32 reason. */
 static int vigem_ioctl(HANDLE bus, DWORD code, void *in, DWORD in_len) {
@@ -105,16 +115,18 @@ static HANDLE vigem_open_bus(char *err, size_t errcap) {
     HDEVINFO set = SetupDiGetClassDevsA(&kVigemBusGuid, NULL, NULL,
                                         DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
     if (set == INVALID_HANDLE_VALUE) {
-        snprintf(err, errcap, "vigem: ViGEmBus not found (install the ViGEmBus driver)");
+        set_err(err, errcap, "vigem: ViGEmBus not found (install the ViGEmBus driver)");
         return INVALID_HANDLE_VALUE;
     }
     HANDLE bus = INVALID_HANDLE_VALUE;
+    int saw_interface = 0;
     SP_DEVICE_INTERFACE_DATA ifdata;
     memset(&ifdata, 0, sizeof(ifdata));
     ifdata.cbSize = sizeof(ifdata);
     for (DWORD i = 0;
          SetupDiEnumDeviceInterfaces(set, NULL, &kVigemBusGuid, i, &ifdata);
          i++) {
+        saw_interface = 1;
         DWORD need = 0;
         SetupDiGetDeviceInterfaceDetailA(set, &ifdata, NULL, 0, &need, NULL);
         if (need == 0) continue;
@@ -136,7 +148,12 @@ static HANDLE vigem_open_bus(char *err, size_t errcap) {
     }
     SetupDiDestroyDeviceInfoList(set);
     if (bus == INVALID_HANDLE_VALUE) {
-        snprintf(err, errcap, "vigem: cannot open the ViGEmBus device");
+        /* No interfaces means the driver is absent; an interface we could not
+         * open is a different problem. */
+        if (!saw_interface)
+            set_err(err, errcap, "vigem: ViGEmBus not found (install the ViGEmBus driver)");
+        else
+            set_err(err, errcap, "vigem: cannot open the ViGEmBus device");
         return INVALID_HANDLE_VALUE;
     }
 
@@ -146,8 +163,11 @@ static HANDLE vigem_open_bus(char *err, size_t errcap) {
     version.Version = VIGEM_COMMON_VERSION;
     if (vigem_ioctl(bus, IOCTL_VIGEM_CHECK_VERSION, &version,
                     (DWORD)sizeof(version)) != 0) {
+        DWORD version_err = GetLastError();
         CloseHandle(bus);
-        snprintf(err, errcap, "vigem: driver version mismatch (update ViGEmBus)");
+        set_err(err, errcap,
+                "vigem: bus version check failed (win32 error %lu; update ViGEmBus)",
+                version_err);
         return INVALID_HANDLE_VALUE;
     }
     return bus;
@@ -166,7 +186,12 @@ static int vigem_plugin(vigem_ctx_t *ctx, char *err, size_t errcap) {
         plugin.ProductId = 0x028E;
         if (vigem_ioctl(ctx->bus, IOCTL_VIGEM_PLUGIN_TARGET, &plugin,
                         (DWORD)sizeof(plugin)) != 0) {
-            continue;
+            /* 87 means another handle owns the serial; try the next slot.
+             * Anything else is a bus problem, not a slot conflict. */
+            if (GetLastError() == ERROR_INVALID_PARAMETER) continue;
+            set_err(err, errcap, "vigem: plugin failed (win32 error %lu)",
+                    GetLastError());
+            return -1;
         }
 
         vigem_wait_t wait;
@@ -183,6 +208,7 @@ static int vigem_plugin(vigem_ctx_t *ctx, char *err, size_t errcap) {
             ctx->serial = serial;
             return 0;
         }
+        DWORD ready_err = GetLastError();
 
         vigem_unplug_t unplug;
         memset(&unplug, 0, sizeof(unplug));
@@ -190,23 +216,28 @@ static int vigem_plugin(vigem_ctx_t *ctx, char *err, size_t errcap) {
         unplug.SerialNo = serial;
         (void)vigem_ioctl(ctx->bus, IOCTL_VIGEM_UNPLUG_TARGET, &unplug,
                           (DWORD)sizeof(unplug));
-        snprintf(err, errcap, "vigem: device did not become ready (win32 error %lu)",
-                 GetLastError());
+        set_err(err, errcap, "vigem: device did not become ready (win32 error %lu)",
+                ready_err);
         return -1;
     }
-    snprintf(err, errcap, "vigem: no free target slot on the bus");
+    set_err(err, errcap, "vigem: no free target slot on the bus");
     return -1;
 }
 
-static void vigem_unplug(vigem_ctx_t *ctx) {
-    if (!ctx->plugged) return;
+/* Keep plugged on failure so close() retries; closing the bus handle also
+ * cleans up any target left behind. */
+static int vigem_unplug(vigem_ctx_t *ctx) {
+    if (!ctx->plugged) return 0;
     vigem_unplug_t unplug;
     memset(&unplug, 0, sizeof(unplug));
     unplug.Size = (ULONG)sizeof(unplug);
     unplug.SerialNo = ctx->serial;
-    (void)vigem_ioctl(ctx->bus, IOCTL_VIGEM_UNPLUG_TARGET, &unplug,
-                      (DWORD)sizeof(unplug));
+    if (vigem_ioctl(ctx->bus, IOCTL_VIGEM_UNPLUG_TARGET, &unplug,
+                    (DWORD)sizeof(unplug)) != 0) {
+        return -1;
+    }
     ctx->plugged = 0;
+    return 0;
 }
 
 static int vigem_submit(vigem_ctx_t *ctx, const padrig_device_t *device) {
@@ -258,7 +289,10 @@ static int vigem_disconnect(void *vctx, double time_s, const padrig_device_t *de
     (void)time_s;
     (void)device;
     if (!ctx) return -1;
-    vigem_unplug(ctx);
+    if (vigem_unplug(ctx) != 0) {
+        fprintf(stderr, "vigem: unplug failed (win32 error %lu)\n", GetLastError());
+        return -1;
+    }
     return 0;
 }
 
@@ -276,7 +310,7 @@ static int vigem_update(void *vctx, double time_s, const padrig_device_t *device
 static void vigem_close(void *vctx) {
     vigem_ctx_t *ctx = (vigem_ctx_t *)vctx;
     if (!ctx) return;
-    vigem_unplug(ctx);
+    (void)vigem_unplug(ctx);
     if (ctx->bus != INVALID_HANDLE_VALUE) CloseHandle(ctx->bus);
     free(ctx);
 }
@@ -291,7 +325,7 @@ padrig_backend_t *padrig_backend_vigem_open(char *err, size_t errcap) {
     vigem_ctx_t *ctx = (vigem_ctx_t *)calloc(1, sizeof(*ctx));
     if (!ctx) {
         CloseHandle(bus);
-        snprintf(err, errcap, "vigem: out of memory");
+        set_err(err, errcap, "vigem: out of memory");
         return NULL;
     }
     ctx->bus = bus;
@@ -299,7 +333,7 @@ padrig_backend_t *padrig_backend_vigem_open(char *err, size_t errcap) {
     if (!b) {
         CloseHandle(bus);
         free(ctx);
-        snprintf(err, errcap, "vigem: out of memory");
+        set_err(err, errcap, "vigem: out of memory");
     }
     return b;
 }
@@ -309,11 +343,11 @@ int padrig_vigem_probe(char *detail, size_t detailcap) {
     char err[256];
     HANDLE bus = vigem_open_bus(err, sizeof(err));
     if (bus == INVALID_HANDLE_VALUE) {
-        snprintf(detail, detailcap, "%s", err);
+        set_err(detail, detailcap, "%s", err);
         return -1;
     }
     CloseHandle(bus);
-    snprintf(detail, detailcap, "ViGEmBus ready");
+    set_err(detail, detailcap, "ViGEmBus ready");
     return 0;
 }
 
