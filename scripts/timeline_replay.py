@@ -89,7 +89,16 @@ def load_scenario(path):
 
 
 def round_half_away(value):
-    return int(value + 0.5) if value >= 0 else int(value - 0.5)
+    # Mirror padrig's exact-fraction compare. int(value + 0.5) is wrong at the
+    # boundary: 0.49999999999999994 + 0.5 lands on a tie that IEEE rounds to
+    # even, nudging it up to 1 where padrig yields 0.
+    base = math.floor(value)
+    frac = value - base
+    if frac > 0.5:
+        return base + 1
+    if frac < 0.5:
+        return base
+    return base + 1 if value >= 0 else base
 
 
 def flatten(events, offset_ms=0.0, speed=1.0):
