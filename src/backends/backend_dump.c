@@ -3,6 +3,7 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 #include "padrig/backend.h"
+#include "../core/padrig_file.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -80,7 +81,7 @@ padrig_backend_t *padrig_backend_dump_open(const char *path, char *err, size_t e
         ctx->fp = stdout;
         ctx->owns = 0;
     } else {
-        ctx->fp = fopen(path, "wb");
+        ctx->fp = padrig_fopen(path, "wb");
         if (!ctx->fp) {
             if (err && errcap)
                 snprintf(err, errcap, "dump: cannot open \"%s\": %s", path, strerror(errno));

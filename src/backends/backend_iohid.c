@@ -1,5 +1,7 @@
 /* backend_iohid.c: experimental macOS virtual HID gamepad. See docs/backends.md. */
+#ifndef _WIN32
 #define _POSIX_C_SOURCE 200809L
+#endif
 #include "padrig/backend.h"
 
 #include <stdio.h>
