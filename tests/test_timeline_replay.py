@@ -1,0 +1,114 @@
+"""Unit tests for the dependency-free timeline_replay reference tool.
+
+These lock the numeric parity with the C parser: half-away-from-zero rounding on
+both signs, the overflow guard, and the accept/reject rules for subnormals,
+integral-float index and duplicate keys.
+"""
+
+import contextlib
+import io
+import math
+import os
+import sys
+import tempfile
+import unittest
+from decimal import Decimal, ROUND_HALF_UP
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "scripts"))
+import timeline_replay as tr  # noqa: E402
+
+
+def _quiet(fn, *a, **k):
+    # die() prints to stderr before exiting; keep the test output clean.
+    with contextlib.redirect_stderr(io.StringIO()):
+        return fn(*a, **k)
+
+
+class RoundHalfAwayTests(unittest.TestCase):
+    def test_boundaries_both_signs(self):
+        cases = [
+            (0.0, 0), (-0.0, 0),
+            (0.5, 1), (-0.5, -1),
+            (1.5, 2), (-1.5, -2),
+            (2.5, 3), (-2.5, -3),
+            (127.5, 128), (254.5, 255), (255.0, 255),
+            # The adjacent-below-tie doubles: floor reconstructs the negative one
+            # as a 0.5 tie and rounds it away from zero; trunc keeps it exact.
+            (0.49999999999999994, 0), (-0.49999999999999994, 0),
+            (2.4999999999999996, 2), (-2.4999999999999996, -2),
+        ]
+        for value, want in cases:
+            self.assertEqual(tr.round_half_away(value), want, repr(value))
+
+    def test_matches_exact_decimal_reference(self):
+        mis = 0
+        for k in range(0, 500):
+            for sign in (1, -1):
+                for ulp in (-2, -1, 0, 1, 2):
+                    v = sign * (k + 0.5) + ulp * math.ulp(max(1.0, k + 0.5))
+                    if not math.isfinite(v):
+                        continue
+                    ref = int(Decimal(v).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+                    if tr.round_half_away(v) != ref:
+                        mis += 1
+        self.assertEqual(mis, 0)
+
+    def test_overflow_exits_cleanly_not_crash(self):
+        # A finite t can overflow t*1000 to inf; refuse cleanly, no OverflowError.
+        with self.assertRaises(SystemExit):
+            _quiet(tr.round_half_away, float("inf"))
+        events = [(1, 1e308, "neutral", {"t": 1e308, "op": "neutral"})]
+        with self.assertRaises(SystemExit):
+            _quiet(tr.flatten, events)
+
+
+class ScenarioParityTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory(prefix="padrig_timeline_")
+        cls.tmpdir = Path(cls.tmp.name)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def _load(self, text):
+        p = self.tmpdir / "case.jsonl"
+        p.write_text(text, encoding="utf-8")
+        return _quiet(tr.load_scenario, str(p))
+
+    def test_subnormal_t_rejected(self):
+        with self.assertRaises(SystemExit):
+            self._load('{"t":5e-324,"op":"neutral"}\n')
+
+    def test_subnormal_trigger_and_stick_rejected(self):
+        events = self._load('{"t":0,"op":"trigger","axis":"RT","value":5e-324}\n')
+        with self.assertRaises(SystemExit):
+            _quiet(tr.flatten, events)
+        events = self._load('{"t":0,"op":"stick","stick":"left","x":5e-324,"y":0}\n')
+        with self.assertRaises(SystemExit):
+            _quiet(tr.flatten, events)
+
+    def test_integral_float_index_accepted(self):
+        for idx in ("2.0", "0.0", "-0.0", "2"):
+            events = self._load('{"t":0,"op":"connect","index":%s}\n' % idx)
+            self.assertEqual(len(events), 1, idx)
+        with self.assertRaises(SystemExit):
+            self._load('{"t":0,"op":"connect","index":2.5}\n')
+
+    def test_duplicate_keys_first_wins(self):
+        events = self._load('{"t":0,"t":-1,"op":"neutral"}\n')
+        self.assertEqual(events[0][1], 0.0)
+        events = self._load('{"t":1,"t":0,"op":"neutral"}\n')
+        self.assertEqual(events[0][1], 1.0)
+
+    def test_normal_scenario_still_flattens(self):
+        events = self._load('{"t":0,"op":"neutral"}\n{"t":0.001,"op":"press","button":"A"}\n')
+        out = tr.flatten(events)
+        self.assertEqual([o["at_ms"] for o in out], [0, 1])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -54,6 +54,22 @@ def die(msg):
     sys.exit(1)
 
 
+def _is_subnormal(v):
+    # padrig rejects nonzero subnormals uniformly (t/value/x/y) for cross-platform
+    # C consistency; mirror it so the reference accepts exactly what the parser does.
+    return v != 0 and abs(v) < sys.float_info.min
+
+
+def _first_object(pairs):
+    # padrig's find_key takes the first occurrence of a key; json.loads keeps the
+    # last. Keep the first so duplicate numeric keys select the same value.
+    obj = {}
+    for key, val in pairs:
+        if key not in obj:
+            obj[key] = val
+    return obj
+
+
 def load_scenario(path):
     events = []
     last_t = -1.0
@@ -67,7 +83,7 @@ def load_scenario(path):
             if not line or line.startswith("#"):
                 continue
             try:
-                obj = json.loads(line)
+                obj = json.loads(line, object_pairs_hook=_first_object)
             except json.JSONDecodeError as exc:
                 die("%s:%d: invalid JSON: %s" % (path, lineno, exc))
             if not isinstance(obj, dict):
@@ -75,6 +91,8 @@ def load_scenario(path):
             t = obj.get("t")
             if isinstance(t, bool) or not isinstance(t, (int, float)) or not math.isfinite(t) or t < 0:
                 die("%s:%d: \"t\" must be a non-negative number" % (path, lineno))
+            if _is_subnormal(t):
+                die("%s:%d: \"t\" must be a finite number" % (path, lineno))
             if t < last_t:
                 die("%s:%d: timestamps must be non-decreasing (%.6g < %.6g)" % (path, lineno, t, last_t))
             last_t = float(t)
@@ -82,23 +100,29 @@ def load_scenario(path):
             if not isinstance(op, str):
                 die("%s:%d: missing string \"op\"" % (path, lineno))
             index = obj.get("index", 0)
-            if isinstance(index, bool) or not isinstance(index, int) or not (0 <= index <= 3):
+            # padrig accepts an integral double (2.0, -0.0); match it, not just int.
+            if (isinstance(index, bool) or not isinstance(index, (int, float))
+                    or not math.isfinite(index) or index != int(index) or not (0 <= index <= 3)):
                 die("%s:%d: \"index\" must be an integer in 0..3" % (path, lineno))
             events.append((lineno, float(t), op, obj))
     return events
 
 
 def round_half_away(value):
-    # Mirror padrig's exact-fraction compare. int(value + 0.5) is wrong at the
-    # boundary: 0.49999999999999994 + 0.5 lands on a tie that IEEE rounds to
-    # even, nudging it up to 1 where padrig yields 0.
-    base = math.floor(value)
+    # Half away from zero from the exact fractional part, mirroring padrig. trunc
+    # toward zero keeps the fraction exact on both signs: floor reconstructs
+    # -0.49999999999999994 + 1 as a 0.5 tie and rounds it to -1 where the true
+    # fraction is below 0.5. A finite t can still overflow t*1000 to inf; refuse
+    # that cleanly instead of crashing in floor/trunc.
+    if not math.isfinite(value):
+        die("timestamp too large to express in milliseconds")
+    base = math.trunc(value)
     frac = value - base
-    if frac > 0.5:
+    if frac >= 0.5:
         return base + 1
-    if frac < 0.5:
-        return base
-    return base + 1 if value >= 0 else base
+    if frac <= -0.5:
+        return base - 1
+    return base
 
 
 def flatten(events, offset_ms=0.0, speed=1.0):
@@ -142,6 +166,8 @@ def flatten(events, offset_ms=0.0, speed=1.0):
             value = obj.get("value")
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not (0 <= value <= 255):
                 die("%s: trigger \"value\" must be 0..255" % where)
+            if _is_subnormal(value):
+                die("%s: trigger \"value\" must be a finite number" % where)
             push(t, {"op": "trigger", "axis": axis, "value": round_half_away(value)})
         elif op == "stick":
             stick = str(obj.get("stick", "")).lower()
@@ -152,6 +178,8 @@ def flatten(events, offset_ms=0.0, speed=1.0):
             for key, val in (("x", x), ("y", y)):
                 if isinstance(val, bool) or not isinstance(val, (int, float)) or not (-1.0 <= val <= 1.0):
                     die("%s: stick %s must be in -1.0..1.0" % (where, key))
+                if _is_subnormal(val):
+                    die("%s: stick %s must be a finite number" % (where, key))
             push(t, {"op": "stick", "stick": stick, "x": round(float(x), 6), "y": round(float(y), 6)})
         else:
             die("%s: unknown op \"%s\"" % (where, op))
