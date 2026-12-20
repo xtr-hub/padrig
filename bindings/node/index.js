@@ -11,6 +11,9 @@ const fs = require('node:fs');
 // After SIGTERM, give the CLI this long to close its backend cleanly before SIGKILL.
 const TIMEOUT_GRACE_MS = 500;
 const DEFAULT_MAX_BUFFER = 128 * 1024 * 1024;
+// setTimeout clamps anything above 2^31-1 to 1 ms, which would spuriously kill a
+// healthy CLI; reject such timeouts rather than let them silently become 1 ms.
+const MAX_TIMEOUT_MS = 2147483647;
 
 class PadrigNotFoundError extends Error {
   constructor(message) {
@@ -77,12 +80,14 @@ function checkCwd(cwd) {
 function checkOptions(options) {
   // A computed timeout that lands on 0 must not silently disable the bound
   // (spawnSync treats 0 as "no timeout"); require a positive finite number.
-  // Non-finite values would otherwise clamp to a 1 ms spurious timeout in async.
+  // Non-finite values clamp to a 1 ms spurious timeout in async, and so do finite
+  // values above 2^31-1 (setTimeout's 32-bit limit) — reject both.
   if (
     options.timeout != null &&
-    (typeof options.timeout !== 'number' || !Number.isFinite(options.timeout) || options.timeout <= 0)
+    (typeof options.timeout !== 'number' || !Number.isFinite(options.timeout) ||
+      options.timeout <= 0 || options.timeout > MAX_TIMEOUT_MS)
   ) {
-    throw new RangeError('timeout must be a positive finite number of milliseconds');
+    throw new RangeError('timeout must be a positive finite number of milliseconds <= 2147483647');
   }
   if (
     options.maxBuffer != null &&
@@ -303,19 +308,19 @@ function runAsync(args, options = {}) {
         if (overflow) return; // overflow already caused the kill; keep ENOBUFS
         // The bound is on the CLI's lifetime, not pipe EOF: a child that already
         // exited (even if a grandchild still holds the pipe) is not a timeout.
-        if (child.exitCode !== null || child.signalCode !== null) return;
+        // Settle from captured output and drop the streams rather than wait for
+        // 'close', which a grandchild could hold open indefinitely.
+        if (child.exitCode !== null || child.signalCode !== null) {
+          child.stdout.destroy();
+          child.stderr.destroy();
+          settle(child.exitCode, child.signalCode);
+          return;
+        }
         timedOut = true;
         killGracefully();
       }, options.timeout);
     }
-    child.on('error', (err) => {
-      if (err && (err.code === 'ENOENT' || err.code === 'EACCES')) {
-        finish(new PadrigNotFoundError(`cannot execute padrig binary '${binary}': ${err.message}`));
-      } else {
-        finish(err);
-      }
-    });
-    child.on('close', (code, signal) => {
+    const settle = (code, signal) => {
       const result = {
         args: argv,
         status: code,
@@ -336,6 +341,23 @@ function runAsync(args, options = {}) {
         return;
       }
       finish(null, result);
+    };
+    child.on('error', (err) => {
+      if (err && (err.code === 'ENOENT' || err.code === 'EACCES')) {
+        finish(new PadrigNotFoundError(`cannot execute padrig binary '${binary}': ${err.message}`));
+      } else {
+        finish(err);
+      }
+    });
+    child.on('close', (code, signal) => settle(code, signal));
+    // Once the CLI is gone a grandchild holding the pipe must not delay the
+    // timeout/overflow error until pipe EOF; settle from what we captured.
+    child.on('exit', (code, signal) => {
+      if (timedOut || overflow) {
+        child.stdout.destroy();
+        child.stderr.destroy();
+        settle(code, signal);
+      }
     });
   });
 }

@@ -304,3 +304,54 @@ test('non-finite and non-number timeout/maxBuffer are rejected', async () => {
     await assert.rejects(padrig.runAsync(['version'], { maxBuffer: bad }), RangeError);
   }
 });
+
+test('timeout above the 32-bit setTimeout limit is rejected', async () => {
+  // setTimeout clamps anything above 2^31-1 to 1 ms, which would spuriously kill a
+  // healthy CLI; the guard must reject these rather than let them become 1 ms.
+  for (const bad of [2147483648, 2 ** 40, Number.MAX_SAFE_INTEGER]) {
+    assert.throws(() => padrig.run(['version'], { timeout: bad }), RangeError);
+    await assert.rejects(padrig.runAsync(['version'], { timeout: bad }), RangeError);
+  }
+  // The boundary itself is a valid timeout and must not spuriously fire.
+  const r = await padrig.runAsync(['version'], { timeout: 2147483647 });
+  assert.equal(r.status, 0);
+});
+
+test('async clean exit settles near the deadline, not at grandchild pipe EOF', async () => {
+  const t0 = Date.now();
+  const r = await padrig.runAsync(['-e', holdPipe], { binary: process.execPath, timeout: 200 });
+  assert.equal(r.status, 0);
+  assert.equal(r.stdout, 'done\n');
+  // The grandchild holds the pipe 800 ms; settling must not wait for that EOF.
+  assert.ok(Date.now() - t0 < 700, 'clean exit waited for grandchild pipe EOF');
+});
+
+// Child stays alive past the deadline while a grandchild holds the pipe: the
+// timeout/overflow error must surface near the deadline, not at the grandchild EOF.
+const holdAlive = (body) => `
+const {spawn} = require('child_process');
+spawn(process.execPath, ['-e', 'setTimeout(()=>{}, 1500)'],
+      {stdio:['ignore','inherit','inherit'], detached:true}).unref();
+${body}
+`;
+
+test('async timeout with a grandchild holding the pipe errors promptly', async () => {
+  const t0 = Date.now();
+  await assert.rejects(
+    padrig.runAsync(['-e', holdAlive("process.stdout.write('partial\\n');setTimeout(()=>{},5000);")],
+      { binary: process.execPath, timeout: 200 }),
+    (err) => err.code === 'ETIMEDOUT' && err.stdout === 'partial\n',
+  );
+  // deadline 200 + grace 500 = 700 ms; the grandchild holds 1500 ms.
+  assert.ok(Date.now() - t0 < 1200, 'timeout error waited for grandchild pipe EOF');
+});
+
+test('async overflow with a grandchild holding the pipe errors promptly', async () => {
+  const t0 = Date.now();
+  await assert.rejects(
+    padrig.runAsync(['-e', holdAlive("process.stdout.write('y'.repeat(5000));setTimeout(()=>{},5000);")],
+      { binary: process.execPath, timeout: 2000, maxBuffer: 100 }),
+    (err) => err.code === 'ENOBUFS',
+  );
+  assert.ok(Date.now() - t0 < 1200, 'overflow error waited for grandchild pipe EOF');
+});

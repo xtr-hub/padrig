@@ -84,15 +84,16 @@ return the CLI version line, for example `padrig 0.1.0`; `spawn()` returns a
 `check: false`; the error has `.status`, `.stdout`, `.stderr`, and `.result`.
 The sync and async helpers throw `PadrigNotFoundError` when the binary is
 missing, while `spawn` emits an `'error'` event on the child. Pass a positive
-`timeout` (milliseconds) to bound a call; on expiry `PadrigTimeoutError` (a
+`timeout` (milliseconds, at most 2^31-1 — Node's timer limit) to bound a call; on
+expiry `PadrigTimeoutError` (a
 `PadrigError` subclass, `code: 'ETIMEDOUT'`) is thrown with the partial output
 regardless of `check`. `runAsync` sends SIGTERM and a short grace to close the
 backend, then SIGKILL; the sync `run` kills immediately (SIGKILL) because
 `spawnSync` cannot escalate on a timer. `maxBuffer` (positive bytes, default
 128 MiB) caps captured output; exceeding it throws a `PadrigError` with
-`code: 'ENOBUFS'`. Arguments must be strings, numbers, or booleans; objects and
-`null`/`undefined` raise `TypeError`. The Python wrapper expresses `timeout` in
-seconds.
+`code: 'ENOBUFS'`. Arguments must be strings, numbers, bigints, or booleans;
+objects and `null`/`undefined` raise `TypeError`. The Python wrapper expresses
+`timeout` in seconds.
 
 ## Security notes
 
