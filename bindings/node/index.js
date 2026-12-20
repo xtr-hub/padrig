@@ -321,6 +321,7 @@ function runAsync(args, options = {}) {
       }, options.timeout);
     }
     const settle = (code, signal) => {
+      if (settled) return; // 'exit' and 'close' both fire on timeout/overflow
       const result = {
         args: argv,
         status: code,
