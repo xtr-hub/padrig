@@ -5,6 +5,13 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/padrig_packages.XXXXXX")
+case "$(uname -s)" in
+MINGW*|MSYS*)
+    # Native Python/Node read env vars verbatim; MSYS only converts argv.
+    ROOT=$(pwd -W)
+    tmp=$(cygpath -m "$tmp")
+    ;;
+esac
 trap 'rm -rf "$tmp"' 0 1 2 15
 
 fail() {

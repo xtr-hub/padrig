@@ -5,6 +5,11 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
 padrig=${1:-./build/padrig}
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/padrig_cli_expect.XXXXXX")
+# MSYS converts argv paths for native binaries; keep $tmp in the same form so
+# echoed paths match the grep patterns below.
+case "$(uname -s)" in
+MINGW*|MSYS*) tmp=$(cygpath -m "$tmp") ;;
+esac
 trap 'rm -rf "$tmp"' 0 1 2 15
 
 fail() {

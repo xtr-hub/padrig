@@ -5,6 +5,9 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
 padrig=${1:-./build/padrig}
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/padrig_cli_playback.XXXXXX")
+case "$(uname -s)" in
+MINGW*|MSYS*) tmp=$(cygpath -m "$tmp") ;;
+esac
 loop_pid=
 term_pid=
 cleanup() {
@@ -95,6 +98,38 @@ grep -q 'positive duration' "$tmp/stderr" || fail "zero-duration loop diagnostic
 expect_rc 2 "$padrig" play --scenario "$tmp/empty.jsonl" --backend null --loop --quiet
 grep -q 'positive duration' "$tmp/stderr" || fail "empty-scenario loop diagnostic"
 
+# --speed enables realtime pacing by itself (1.0 s at 10x takes about 0.1 s).
+if command -v python3 >/dev/null 2>&1 && python3 -c 'pass' >/dev/null 2>&1; then
+    cat >"$tmp/slow.jsonl" <<'EOF'
+{"t":0.0,"op":"connect","index":0}
+{"t":1.0,"op":"neutral"}
+{"t":1.0,"op":"disconnect","index":0}
+EOF
+    python3 - "$padrig" "$tmp/slow.jsonl" <<'PY'
+import subprocess
+import sys
+import time
+
+start = time.monotonic()
+subprocess.run(
+    [sys.argv[1], "play", "--scenario", sys.argv[2], "--backend", "null",
+     "--speed", "10", "--quiet"],
+    check=True,
+)
+elapsed = time.monotonic() - start
+if not (0.06 <= elapsed < 2.5):
+    raise SystemExit(f"unexpected --speed pacing elapsed={elapsed:.3f}s")
+PY
+fi
+
+# MSYS kill cannot signal native Windows processes; the POSIX CI jobs cover it.
+case "$(uname -s)" in
+MINGW*|MSYS*)
+    echo "test_cli_playback: ok (signal checks skipped on Windows)"
+    exit 0
+    ;;
+esac
+
 # Ctrl-C stops an active loop cleanly with exit status 130 and no extra pass.
 cat >"$tmp/long.jsonl" <<'EOF'
 {"t":0,"op":"connect","index":0}
@@ -156,29 +191,5 @@ wait "$term_pid"
 term_rc=$?
 set -e
 [ "$term_rc" -eq 143 ] || fail "expected exit 143 after SIGTERM, got $term_rc"
-
-# --speed enables realtime pacing by itself (1.0 s at 10x takes about 0.1 s).
-if command -v python3 >/dev/null 2>&1; then
-    cat >"$tmp/slow.jsonl" <<'EOF'
-{"t":0.0,"op":"connect","index":0}
-{"t":1.0,"op":"neutral"}
-{"t":1.0,"op":"disconnect","index":0}
-EOF
-    python3 - "$padrig" "$tmp/slow.jsonl" <<'PY'
-import subprocess
-import sys
-import time
-
-start = time.monotonic()
-subprocess.run(
-    [sys.argv[1], "play", "--scenario", sys.argv[2], "--backend", "null",
-     "--speed", "10", "--quiet"],
-    check=True,
-)
-elapsed = time.monotonic() - start
-if not (0.06 <= elapsed < 2.5):
-    raise SystemExit(f"unexpected --speed pacing elapsed={elapsed:.3f}s")
-PY
-fi
 
 echo "test_cli_playback: ok"

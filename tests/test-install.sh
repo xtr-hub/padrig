@@ -5,6 +5,12 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/padrig_install.XXXXXX")
+case "$(uname -s)" in
+MINGW*|MSYS*)
+    # MSYS rewrites POSIX-looking argv for native make; keep make vars verbatim.
+    export MSYS2_ARG_CONV_EXCL="DESTDIR;PREFIX"
+    ;;
+esac
 prefix="$tmp/prefix"
 had_pc=0
 
@@ -52,13 +58,13 @@ grep -q '^Name: padrig$' "$pc" || fail "pkg-config name missing"
 grep -q '^Version: 0.1.0$' "$pc" || fail "pkg-config version missing"
 grep -q -- '-lpadrig' "$pc" || fail "pkg-config Libs missing -lpadrig"
 
-if command -v pkg-config >/dev/null 2>&1; then
+if command -v pkg-config >/dev/null 2>&1 && pkg-config --version >/dev/null 2>&1; then
     PKG_CONFIG_PATH="$prefix/lib/pkgconfig" pkg-config --exists padrig ||
         fail "pkg-config cannot find installed padrig.pc"
     cflags=$(PKG_CONFIG_PATH="$prefix/lib/pkgconfig" pkg-config --cflags padrig)
     pc_libs=$(PKG_CONFIG_PATH="$prefix/lib/pkgconfig" pkg-config --libs padrig)
     # shellcheck disable=SC2086
-    cc -std=c99 -Wall -Wextra $cflags examples/embed_c.c $pc_libs \
+    "${CC:-cc}" -std=c99 -Wall -Wextra $cflags examples/embed_c.c $pc_libs \
         -o "$tmp/embed_c_pc"
     "$tmp/embed_c_pc" examples/press_a.jsonl 'A=B,B=A' >"$tmp/wire_pc.jsonl"
     grep -q '"buttons":8192' "$tmp/wire_pc.jsonl" ||
@@ -67,10 +73,11 @@ else
     libs="-pthread -lm"
     case "$(uname -s)" in
         Darwin) libs="$libs -framework IOKit -framework CoreFoundation" ;;
+        MINGW*|MSYS*) libs="-lws2_32 -lwinmm -lsetupapi -lm" ;;
     esac
     # Deliberately compile only against the installed include/lib tree.
     # shellcheck disable=SC2086
-    cc -std=c99 -Wall -Wextra -I"$prefix/include" examples/embed_c.c \
+    "${CC:-cc}" -std=c99 -Wall -Wextra -I"$prefix/include" examples/embed_c.c \
         "$prefix/lib/libpadrig.a" $libs -o "$tmp/embed_c"
     "$tmp/embed_c" examples/press_a.jsonl 'A=B,B=A' >"$tmp/wire.jsonl"
     grep -q '"buttons":8192' "$tmp/wire.jsonl" || fail "embedded library output mismatch"
