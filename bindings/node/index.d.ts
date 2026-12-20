@@ -5,7 +5,12 @@ export interface RunOptions {
   binary?: string;
   cwd?: string;
   env?: Record<string, string | undefined>;
+  /** Milliseconds before the CLI is terminated (SIGTERM, then SIGKILL after a
+   *  short grace). On expiry a PadrigTimeoutError is thrown regardless of check.
+   *  The Python wrapper expresses this timeout in seconds. */
   timeout?: number;
+  /** Maximum bytes of stdout+stderr to capture (default 128 MiB). Exceeding it
+   *  throws a PadrigError with code 'ENOBUFS'. */
   maxBuffer?: number;
   /** Throw PadrigError on non-zero exit (default true). */
   check?: boolean;
@@ -72,6 +77,12 @@ export declare class PadrigError extends Error {
   readonly stdout: string;
   readonly stderr: string;
   readonly result: CommandResult;
+}
+
+export declare class PadrigTimeoutError extends PadrigError {
+  readonly code: 'ETIMEDOUT';
+  /** The timeout that elapsed, in milliseconds. */
+  readonly timeout: number;
 }
 
 export declare function run(args: string[], options?: RunOptions): CommandResult;

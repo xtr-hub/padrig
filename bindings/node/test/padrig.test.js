@@ -210,3 +210,45 @@ test('raw run and token values are not echoed in output or errors', () => {
   assert(!result.stdout.includes(secret));
   assert(!result.stderr.includes(secret));
 });
+
+test('timeout raises PadrigTimeoutError in sync and async paths', async () => {
+  const opts = { backend: 'null', loop: true, realtime: true, timeout: 300 };
+  assert.throws(
+    () => padrig.play(scenario, opts),
+    (err) => {
+      assert(err instanceof padrig.PadrigTimeoutError);
+      assert(err instanceof padrig.PadrigError);
+      assert.equal(err.code, 'ETIMEDOUT');
+      assert.equal(err.timeout, 300);
+      assert.match(err.message, /timed out/);
+      return true;
+    },
+  );
+  await assert.rejects(
+    padrig.playAsync(scenario, opts),
+    (err) => err instanceof padrig.PadrigTimeoutError && err.code === 'ETIMEDOUT',
+  );
+});
+
+test('maxBuffer overflow raises ENOBUFS in sync and async paths', async () => {
+  assert.throws(
+    () => padrig.play(gate, { backend: 'jsonl', maxBuffer: 16 }),
+    (err) => err instanceof padrig.PadrigError && err.code === 'ENOBUFS',
+  );
+  await assert.rejects(
+    padrig.playAsync(gate, { backend: 'jsonl', maxBuffer: 16 }),
+    (err) => err instanceof padrig.PadrigError && err.code === 'ENOBUFS',
+  );
+});
+
+test('non-string args are rejected', () => {
+  assert.throws(() => padrig.run(['version', {}]), TypeError);
+  assert.throws(() => padrig.run(['version', null]), TypeError);
+});
+
+test('bad cwd is not a missing binary', () => {
+  assert.throws(
+    () => padrig.version({ cwd: path.join(tmpdir, 'no-such-dir') }),
+    (err) => err.code === 'ENOENT' && !(err instanceof padrig.PadrigNotFoundError),
+  );
+});

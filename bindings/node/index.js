@@ -6,6 +6,11 @@
  */
 
 const { spawn: spawnProcess, spawnSync } = require('node:child_process');
+const fs = require('node:fs');
+
+// After SIGTERM, give the CLI this long to close its backend cleanly before SIGKILL.
+const TIMEOUT_GRACE_MS = 500;
+const DEFAULT_MAX_BUFFER = 128 * 1024 * 1024;
 
 class PadrigNotFoundError extends Error {
   constructor(message) {
@@ -29,6 +34,51 @@ class PadrigError extends Error {
     this.stderr = result.stderr;
     this.result = result;
   }
+}
+
+class PadrigTimeoutError extends PadrigError {
+  // timeout is milliseconds here (Node idiom); the Python wrapper uses seconds.
+  constructor(args, result, timeout) {
+    super(args, result);
+    this.name = 'PadrigTimeoutError';
+    this.code = 'ETIMEDOUT';
+    this.timeout = timeout;
+    const detail =
+      (result.stderr && result.stderr.trim()) ||
+      (result.stdout && result.stdout.trim()) ||
+      'no output';
+    this.message = `padrig ${args.join(' ')} timed out after ${timeout} ms (exit ${result.status}): ${detail}`;
+  }
+}
+
+function toArgv(args) {
+  return args.map((a) => {
+    const t = typeof a;
+    if (t === 'string' || t === 'number' || t === 'boolean' || t === 'bigint') return String(a);
+    throw new TypeError(`padrig arguments must be strings or numbers, got ${t}`);
+  });
+}
+
+function checkCwd(cwd) {
+  if (cwd === undefined || cwd === null) return;
+  let st = null;
+  try {
+    st = fs.statSync(cwd);
+  } catch {
+    st = null;
+  }
+  if (!st || !st.isDirectory()) {
+    const err = new Error(`cwd does not exist: ${cwd}`);
+    err.code = 'ENOENT';
+    throw err;
+  }
+}
+
+function maxBufferError(argv, result, maxBuffer) {
+  const err = new PadrigError(argv, result);
+  err.code = 'ENOBUFS';
+  err.message = `padrig output exceeded maxBuffer (${maxBuffer} bytes)`;
+  return err;
 }
 
 function resolveBinary(binary) {
@@ -106,7 +156,9 @@ function demoArgs(options = {}) {
 
 function run(args, options = {}) {
   const binary = resolveBinary(options.binary);
-  const argv = args.map(String);
+  const argv = toArgv(args);
+  checkCwd(options.cwd);
+  const maxBuffer = options.maxBuffer ?? DEFAULT_MAX_BUFFER;
   // spawnSync's default buffer is too small for a long replay; allow callers
   // to raise or lower this, but keep a generous default for JSONL traces.
   const res = spawnSync(binary, argv, {
@@ -114,12 +166,25 @@ function run(args, options = {}) {
     env: options.env,
     encoding: 'utf8',
     timeout: options.timeout,
-    maxBuffer: options.maxBuffer || 128 * 1024 * 1024,
+    killSignal: 'SIGTERM',
+    maxBuffer,
     shell: false,
   });
   if (res.error) {
     if (res.error.code === 'ENOENT' || res.error.code === 'EACCES') {
       throw new PadrigNotFoundError(`cannot execute padrig binary '${binary}': ${res.error.message}`);
+    }
+    if (res.error.code === 'ETIMEDOUT') {
+      throw new PadrigTimeoutError(argv, {
+        args: argv, status: res.status, signal: res.signal,
+        stdout: res.stdout || '', stderr: res.stderr || '',
+      }, options.timeout);
+    }
+    if (res.error.code === 'ENOBUFS') {
+      throw maxBufferError(argv, {
+        args: argv, status: res.status, signal: res.signal,
+        stdout: res.stdout || '', stderr: res.stderr || '',
+      }, maxBuffer);
     }
     throw res.error;
   }
@@ -130,8 +195,12 @@ function run(args, options = {}) {
     stdout: res.stdout || '',
     stderr: res.stderr || '',
   };
-  if (result.status !== 0) {
-    if (options.check !== false) throw new PadrigError(argv, result);
+  // A timeout kills with SIGTERM, leaving status null and a signal set.
+  if (options.timeout != null && res.status == null && res.signal) {
+    throw new PadrigTimeoutError(argv, result, options.timeout);
+  }
+  if (result.status !== 0 && options.check !== false) {
+    throw new PadrigError(argv, result);
   }
   return result;
 }
@@ -139,7 +208,14 @@ function run(args, options = {}) {
 function runAsync(args, options = {}) {
   return new Promise((resolve, reject) => {
     const binary = resolveBinary(options.binary);
-    const argv = args.map(String);
+    const argv = toArgv(args);
+    try {
+      checkCwd(options.cwd);
+    } catch (err) {
+      reject(err);
+      return;
+    }
+    const maxBuffer = options.maxBuffer ?? DEFAULT_MAX_BUFFER;
     let child;
     try {
       child = spawnProcess(binary, argv, {
@@ -158,28 +234,48 @@ function runAsync(args, options = {}) {
     }
     let stdout = '';
     let stderr = '';
+    let bytes = 0;
     let timer = null;
+    let graceTimer = null;
     let timedOut = false;
+    let overflow = false;
     let settled = false;
     const finish = (err, value) => {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
+      if (graceTimer) clearTimeout(graceTimer);
       if (err) reject(err);
       else resolve(value);
     };
+    // SIGTERM lets the CLI close its backend cleanly; escalate after a grace.
+    const killGracefully = () => {
+      child.kill('SIGTERM');
+      graceTimer = setTimeout(() => {
+        try {
+          child.kill('SIGKILL');
+        } catch {
+          /* already gone */
+        }
+      }, TIMEOUT_GRACE_MS);
+    };
+    const onData = (which) => (chunk) => {
+      if (which === 'out') stdout += chunk;
+      else stderr += chunk;
+      bytes += Buffer.byteLength(chunk);
+      if (bytes > maxBuffer && !overflow && !timedOut) {
+        overflow = true;
+        killGracefully();
+      }
+    };
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');
-    child.stdout.on('data', (chunk) => {
-      stdout += chunk;
-    });
-    child.stderr.on('data', (chunk) => {
-      stderr += chunk;
-    });
-    if (options.timeout !== undefined && options.timeout !== null) {
+    child.stdout.on('data', onData('out'));
+    child.stderr.on('data', onData('err'));
+    if (options.timeout != null) {
       timer = setTimeout(() => {
         timedOut = true;
-        child.kill('SIGKILL');
+        killGracefully();
       }, options.timeout);
     }
     child.on('error', (err) => {
@@ -198,10 +294,11 @@ function runAsync(args, options = {}) {
         stderr,
       };
       if (timedOut) {
-        const err = new Error(`padrig timed out after ${options.timeout} ms`);
-        err.code = 'ETIMEDOUT';
-        err.result = result;
-        finish(err);
+        finish(new PadrigTimeoutError(argv, result, options.timeout));
+        return;
+      }
+      if (overflow) {
+        finish(maxBufferError(argv, result, maxBuffer));
         return;
       }
       if (code !== 0 && options.check !== false) {
@@ -215,7 +312,7 @@ function runAsync(args, options = {}) {
 
 function spawnPadrig(args, options = {}) {
   const binary = resolveBinary(options.binary);
-  const argv = args.map(String);
+  const argv = toArgv(args);
   // Inherit stdio by default so `spawn(['play', ..., '--loop'])` behaves like
   // running the command in a terminal; tests can pass ['ignore', 'pipe', 'pipe'].
   return spawnProcess(binary, argv, {
@@ -278,6 +375,7 @@ function demoAsync(options = {}) {
 module.exports = {
   PadrigError,
   PadrigNotFoundError,
+  PadrigTimeoutError,
   demo,
   demoAsync,
   expect,

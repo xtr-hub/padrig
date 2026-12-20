@@ -83,7 +83,13 @@ return the CLI version line, for example `padrig 0.1.0`; `spawn()` returns a
 `ChildProcess`. Non-zero exits throw `PadrigError` unless you pass
 `check: false`; the error has `.status`, `.stdout`, `.stderr`, and `.result`.
 The sync and async helpers throw `PadrigNotFoundError` when the binary is
-missing, while `spawn` emits an `'error'` event on the child.
+missing, while `spawn` emits an `'error'` event on the child. Pass `timeout`
+(milliseconds) to bound a call; on expiry the CLI gets SIGTERM and a short grace
+to close its backend, then SIGKILL, and `PadrigTimeoutError` (a `PadrigError`
+subclass, `code: 'ETIMEDOUT'`) is thrown with the partial output regardless of
+`check`. `maxBuffer` (bytes, default 128 MiB) caps captured output; exceeding it
+throws a `PadrigError` with `code: 'ENOBUFS'`. The Python wrapper expresses
+`timeout` in seconds.
 
 ## Security notes
 
