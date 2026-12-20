@@ -24,6 +24,7 @@
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <sys/un.h>
 #include <unistd.h>
 #define PADRIG_TEST_TMP "/tmp/"
@@ -765,17 +766,17 @@ static void test_udp_loopback(void) {
     struct sockaddr_in a;
     memset(&a, 0, sizeof(a));
     a.sin_family = AF_INET;
-    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    inet_pton(AF_INET, "127.0.0.1", &a.sin_addr);
     a.sin_port = 0;
-    CHECK(bind(rx, (struct sockaddr *)&a, sizeof(a)) == 0);
-    socklen_t alen = sizeof(a);
+    CHECK(bind(rx, (struct sockaddr *)&a, (socklen_t)sizeof(a)) == 0);
+    socklen_t alen = (socklen_t)sizeof(a);
     CHECK(getsockname(rx, (struct sockaddr *)&a, &alen) == 0);
 #ifdef _WIN32
     DWORD tv = 3000; /* ms; a broken send path fails loudly instead of hanging */
 #else
     struct timeval tv = {3, 0};
 #endif
-    CHECK(setsockopt(rx, SOL_SOCKET, SO_RCVTIMEO, (const char *)&tv, sizeof(tv)) == 0);
+    CHECK(setsockopt(rx, SOL_SOCKET, SO_RCVTIMEO, (const char *)&tv, (socklen_t)sizeof(tv)) == 0);
     snprintf(spec, sizeof(spec), "udp:127.0.0.1:%u", (unsigned)ntohs(a.sin_port));
     padrig_backend_t *b = padrig_backend_open(spec, err, sizeof(err));
     CHECK(b != NULL);
@@ -823,7 +824,7 @@ static void test_inject_loopback(void) {
     memset(&un, 0, sizeof(un));
     un.sun_family = AF_UNIX;
     snprintf(un.sun_path, sizeof(un.sun_path), "%s", path);
-    CHECK(bind(ls, (struct sockaddr *)&un, sizeof(un)) == 0);
+    CHECK(bind(ls, (struct sockaddr *)&un, (socklen_t)sizeof(un)) == 0);
     CHECK(listen(ls, 1) == 0);
     snprintf(spec, sizeof(spec), "inject:%s", path);
     padrig_backend_t *b = padrig_backend_open(spec, err, sizeof(err));
@@ -836,7 +837,7 @@ static void test_inject_loopback(void) {
 #else
         struct timeval tv = {3, 0};
 #endif
-        CHECK(setsockopt(peer, SOL_SOCKET, SO_RCVTIMEO, (const char *)&tv, sizeof(tv)) == 0);
+        CHECK(setsockopt(peer, SOL_SOCKET, SO_RCVTIMEO, (const char *)&tv, (socklen_t)sizeof(tv)) == 0);
         padrig_device_t dev;
         padrig_device_init(&dev, 0);
         padrig_device_connect(&dev, true);
