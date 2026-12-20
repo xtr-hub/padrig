@@ -137,8 +137,9 @@ int16_t padrig_axis_from_unit(double value) {
     if (value < -1.0) value = -1.0;
     if (value > 1.0) value = 1.0;
     double scaled = value < 0.0 ? value * 32768.0 : value * 32767.0;
-    /* round half away from zero */
-    long v = (long)(scaled >= 0.0 ? scaled + 0.5 : scaled - 0.5);
+    /* round() is half-away-from-zero without the add-then-truncate artifact that
+     * nudges the largest double below 0.5 across the boundary. */
+    long v = (long)round(scaled);
     if (v < -32768) v = -32768;
     if (v > 32767) v = 32767;
     return (int16_t)v;

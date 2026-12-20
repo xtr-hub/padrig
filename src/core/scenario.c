@@ -2,6 +2,7 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <float.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -23,15 +24,50 @@ static const char *skip_ws(const char *p) {
     return p;
 }
 
-/* Finds a top-level flat JSON key (objects only; scenarios are flat). */
+/* Finds a top-level flat JSON key. Scans member keys with the same quote/escape
+ * state as validate_flat_object: only a string opening right after '{' or ','
+ * at the top level is a key, so a decoy inside a string value (e.g.
+ * "note":"\"button":"B") cannot shadow the real key the way a raw strstr would. */
 static const char *find_key(const char *line, const char *key) {
-    char pattern[96];
-    if (snprintf(pattern, sizeof(pattern), "\"%s\"", key) >= (int)sizeof(pattern)) return NULL;
-    const char *p = line;
-    while ((p = strstr(p, pattern)) != NULL) {
-        const char *q = skip_ws(p + strlen(pattern));
-        if (*q == ':') return skip_ws(q + 1);
-        ++p;
+    size_t keylen = strlen(key);
+    const char *p = skip_ws(line);
+    if (*p != '{') return NULL;
+    ++p;
+    int braces = 1, brackets = 0;
+    bool in_str = false, esc = false, expect_key = true, is_key = false;
+    const char *key_start = NULL;
+    for (; *p; ++p) {
+        char c = *p;
+        if (in_str) {
+            if (esc) esc = false;
+            else if (c == '\\') esc = true;
+            else if (c == '"') {
+                in_str = false;
+                if (is_key) {
+                    is_key = false;
+                    if ((size_t)(p - key_start) == keylen &&
+                        strncmp(key_start, key, keylen) == 0) {
+                        const char *q = skip_ws(p + 1);
+                        if (*q == ':') return skip_ws(q + 1);
+                    }
+                }
+            }
+            continue;
+        }
+        if (c == '"') {
+            in_str = true;
+            if (braces == 1 && brackets == 0 && expect_key) {
+                is_key = true;
+                key_start = p + 1;
+                expect_key = false;
+            }
+            continue;
+        }
+        if (c == '{') ++braces;
+        else if (c == '}') --braces;
+        else if (c == '[') ++brackets;
+        else if (c == ']') --brackets;
+        else if (c == ',' && braces == 1 && brackets == 0) expect_key = true;
     }
     return NULL;
 }
@@ -44,6 +80,9 @@ static int get_number(const char *line, const char *key, double *out) {
     char *end = NULL;
     double v = strtod(p, &end);
     if (end == p || errno == ERANGE || !isfinite(v)) return -1;
+    /* Reject subnormals uniformly: glibc/musl flag ERANGE for them but mingw does
+     * not, so without this the same file validates differently per platform. */
+    if (v != 0.0 && fabs(v) < DBL_MIN) return -1;
     if (*end && !isspace((unsigned char)*end) && *end != ',' && *end != '}') return -1;
     *out = v;
     return 1;
@@ -246,7 +285,7 @@ static bool parse_line(const char *line, int lineno, padrig_event_t *ev, char *e
             return false;
         }
         ev->type = PADRIG_EVENT_TRIGGER;
-        ev->trigger = (uint8_t)(value + 0.5);
+        ev->trigger = (uint8_t)round(value);
     } else if (strcmp(op, "stick") == 0) {
         char stick[16];
         if (!get_string(line, "stick", stick, sizeof(stick))) {
@@ -293,9 +332,23 @@ bool padrig_scenario_load(const char *path, padrig_scenario_t *out, char *err, s
     char line[PADRIG_LINE_MAX];
     int lineno = 0;
     double last_time = -1.0;
-    while (fgets(line, sizeof(line), fp)) {
+    for (;;) {
+        memset(line, 0, sizeof(line));
+        if (!fgets(line, sizeof(line), fp)) break;
         ++lineno;
         size_t line_len = strlen(line);
+        /* fgets reads NUL bytes but strlen stops at the first one; an embedded
+         * NUL would smuggle content past the length cap and trailing checks. */
+        if (line_len == 0 || line[line_len - 1] != '\n') {
+            for (size_t i = line_len + 1; i < sizeof(line); i++) {
+                if (line[i]) {
+                    set_error(err, errcap, "line %d: embedded NUL byte", lineno);
+                    fclose(fp);
+                    padrig_scenario_free(out);
+                    return false;
+                }
+            }
+        }
         if (line_len == sizeof(line) - 1 && line[line_len - 1] != '\n') {
             set_error(err, errcap, "line %d: line too long (max %zu bytes)",
                       lineno, sizeof(line) - 2);
@@ -381,49 +434,66 @@ void padrig_scenario_apply(const padrig_event_t *event, padrig_device_t *device,
     if (emit_update) *emit_update = emit;
 }
 
+/* Shortest %g that still parses back to v, so relabeling an event (remap) never
+ * nudges its timestamp or axis. A fixed %.9g drops digits past 9 significant. */
+static int fmt_g(char *buf, size_t cap, double v) {
+    if (v == 0.0) v = 0.0; /* fold -0.0 so the wire never carries "-0" */
+    for (int prec = 1; prec <= 17; ++prec) {
+        int n = snprintf(buf, cap, "%.*g", prec, v);
+        if (n < 0 || (size_t)n >= cap) return -1;
+        if (strtod(buf, NULL) == v) return n;
+    }
+    return -1;
+}
+
 int padrig_event_format_json(const padrig_event_t *event, char *buf, size_t cap) {
     if (!event || !buf || cap == 0) return -1;
     buf[0] = '\0';
     if (!isfinite(event->time_s) || event->time_s < 0.0) return -1;
     if (event->index < 0 || event->index > 3) return -1;
+    char t[32];
+    if (fmt_g(t, sizeof(t), event->time_s) < 0) return -1;
     int n = -1;
     switch (event->type) {
         case PADRIG_EVENT_CONNECT:
-            n = snprintf(buf, cap, "{\"t\":%.9g,\"op\":\"connect\",\"index\":%d}",
-                         event->time_s, event->index);
+            n = snprintf(buf, cap, "{\"t\":%s,\"op\":\"connect\",\"index\":%d}",
+                         t, event->index);
             break;
         case PADRIG_EVENT_DISCONNECT:
-            n = snprintf(buf, cap, "{\"t\":%.9g,\"op\":\"disconnect\",\"index\":%d}",
-                         event->time_s, event->index);
+            n = snprintf(buf, cap, "{\"t\":%s,\"op\":\"disconnect\",\"index\":%d}",
+                         t, event->index);
             break;
         case PADRIG_EVENT_NEUTRAL:
-            n = snprintf(buf, cap, "{\"t\":%.9g,\"op\":\"neutral\"}", event->time_s);
+            n = snprintf(buf, cap, "{\"t\":%s,\"op\":\"neutral\"}", t);
             break;
         case PADRIG_EVENT_PRESS:
         case PADRIG_EVENT_RELEASE:
             if ((int)event->button < 0 || (int)event->button >= (int)PADRIG_BUTTON_COUNT) return -1;
-            n = snprintf(buf, cap, "{\"t\":%.9g,\"op\":\"%s\",\"button\":\"%s\"}",
-                         event->time_s, event->type == PADRIG_EVENT_PRESS ? "press" : "release",
+            n = snprintf(buf, cap, "{\"t\":%s,\"op\":\"%s\",\"button\":\"%s\"}",
+                         t, event->type == PADRIG_EVENT_PRESS ? "press" : "release",
                          padrig_button_name(event->button));
             break;
         case PADRIG_EVENT_BUTTON:
             if ((int)event->button < 0 || (int)event->button >= (int)PADRIG_BUTTON_COUNT) return -1;
-            n = snprintf(buf, cap, "{\"t\":%.9g,\"op\":\"button\",\"button\":\"%s\",\"pressed\":%s}",
-                         event->time_s, padrig_button_name(event->button),
+            n = snprintf(buf, cap, "{\"t\":%s,\"op\":\"button\",\"button\":\"%s\",\"pressed\":%s}",
+                         t, padrig_button_name(event->button),
                          event->pressed ? "true" : "false");
             break;
         case PADRIG_EVENT_TRIGGER:
-            n = snprintf(buf, cap, "{\"t\":%.9g,\"op\":\"trigger\",\"axis\":\"%s\",\"value\":%u}",
-                         event->time_s, event->right ? "RT" : "LT", (unsigned)event->trigger);
+            n = snprintf(buf, cap, "{\"t\":%s,\"op\":\"trigger\",\"axis\":\"%s\",\"value\":%u}",
+                         t, event->right ? "RT" : "LT", (unsigned)event->trigger);
             break;
-        case PADRIG_EVENT_STICK:
+        case PADRIG_EVENT_STICK: {
             if (!isfinite(event->x) || !isfinite(event->y) ||
                 event->x < -1.0 || event->x > 1.0 || event->y < -1.0 || event->y > 1.0) {
                 return -1;
             }
-            n = snprintf(buf, cap, "{\"t\":%.9g,\"op\":\"stick\",\"stick\":\"%s\",\"x\":%.9g,\"y\":%.9g}",
-                         event->time_s, event->right ? "right" : "left", event->x, event->y);
+            char x[32], y[32];
+            if (fmt_g(x, sizeof(x), event->x) < 0 || fmt_g(y, sizeof(y), event->y) < 0) return -1;
+            n = snprintf(buf, cap, "{\"t\":%s,\"op\":\"stick\",\"stick\":\"%s\",\"x\":%s,\"y\":%s}",
+                         t, event->right ? "right" : "left", x, y);
             break;
+        }
     }
     if (n < 0 || (size_t)n >= cap) {
         buf[0] = '\0';
