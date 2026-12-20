@@ -7,18 +7,24 @@
 #include "padrig/remap.h"
 #include "padrig/scenario.h"
 #include "../src/backends/backend_ojd.h"
+#include "../src/backends/backend_socket.h"
 
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #ifdef _WIN32
+#include <afunix.h>
 #include <io.h>
 #define unlink _unlink
 #define close _close
 /* No /tmp on Windows; keep temp files in build/ (gitignored, always present). */
 #define PADRIG_TEST_TMP "build/"
 #else
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <unistd.h>
 #define PADRIG_TEST_TMP "/tmp/"
 #endif
@@ -526,6 +532,56 @@ static void test_scenario_errors(void) {
 
     CHECK(!padrig_scenario_load("padrig_definitely_missing_scenario.jsonl", &sc, err, sizeof(err)));
     CHECK(strstr(err, "cannot open") != NULL);
+
+    /* Structural checks: a stray nested key must not shadow a real one. */
+    CHECK(make_temp_with("{\"t\":0,\"op\":\"press\",\"extra\":{\"button\":\"B\"},\"button\":\"A\"}\n",
+                         path, sizeof(path)) == 0);
+    CHECK(!padrig_scenario_load(path, &sc, err, sizeof(err)));
+    CHECK(strstr(err, "nested") != NULL && strstr(err, "line 1") != NULL);
+    unlink(path);
+
+    CHECK(make_temp_with("GARBAGE{\"t\":0,\"op\":\"neutral\"}\n", path, sizeof(path)) == 0);
+    CHECK(!padrig_scenario_load(path, &sc, err, sizeof(err)));
+    CHECK(strstr(err, "flat JSON object") != NULL);
+    unlink(path);
+
+    CHECK(make_temp_with("{\"t\":0,\"op\":\"neutral\"} JUNK\n", path, sizeof(path)) == 0);
+    CHECK(!padrig_scenario_load(path, &sc, err, sizeof(err)));
+    CHECK(strstr(err, "after the JSON object") != NULL);
+    unlink(path);
+
+    CHECK(make_temp_with("{\"t\":0,\"op\":\"neutral\"}{\"t\":1,\"op\":\"neutral\"}\n",
+                         path, sizeof(path)) == 0);
+    CHECK(!padrig_scenario_load(path, &sc, err, sizeof(err)));
+    CHECK(strstr(err, "after the JSON object") != NULL);
+    unlink(path);
+
+    CHECK(make_temp_with("{\"t\":0,\"op\":\"neutral\"\n", path, sizeof(path)) == 0);
+    CHECK(!padrig_scenario_load(path, &sc, err, sizeof(err)));
+    CHECK(strstr(err, "unterminated") != NULL);
+    unlink(path);
+
+    /* Escaped quotes and braces inside string values are not structure. */
+    CHECK(make_temp_with("{\"t\":0,\"op\":\"press\",\"button\":\"A\",\"note\":\"a \\\"b\\\" c\"}\n",
+                         path, sizeof(path)) == 0);
+    CHECK(padrig_scenario_load(path, &sc, err, sizeof(err)));
+    CHECK(sc.count == 1);
+    padrig_scenario_free(&sc);
+    unlink(path);
+
+    CHECK(make_temp_with("{\"t\":0,\"op\":\"press\",\"button\":\"A\",\"note\":\"{\\\"button\\\":\\\"B\\\"}\"}\n",
+                         path, sizeof(path)) == 0);
+    CHECK(padrig_scenario_load(path, &sc, err, sizeof(err)));
+    CHECK(sc.count == 1 && sc.events[0].button == PADRIG_BUTTON_A);
+    padrig_scenario_free(&sc);
+    unlink(path);
+
+    CHECK(make_temp_with("{\"t\":0,\"op\":\"press\",\"button\":\"A\",\"tags\":[\"x\",\"y\"]}\n",
+                         path, sizeof(path)) == 0);
+    CHECK(padrig_scenario_load(path, &sc, err, sizeof(err)));
+    CHECK(sc.count == 1);
+    padrig_scenario_free(&sc);
+    unlink(path);
 }
 
 static void test_scenario_apply(void) {
@@ -685,6 +741,122 @@ static void test_backends(void) {
         }
         unlink(dumppath);
     }
+}
+
+/* Reads one newline-terminated wire line from a stream socket (inject framing). */
+static int recv_until_newline(padrig_socket_t s, char *buf, size_t cap) {
+    size_t off = 0;
+    while (off + 1 < cap) {
+        int r = (int)recv(s, buf + off, 1, 0);
+        if (r <= 0) return -1;
+        if (buf[off] == '\n') { buf[off + 1] = '\0'; return (int)(off + 1); }
+        off += (size_t)r;
+    }
+    return -1;
+}
+
+/* UDP loopback round-trip: exercises getaddrinfo->connect->send->close on both stacks. */
+static void test_udp_loopback(void) {
+    char err[512], spec[64], line[512];
+    CHECK(padrig_socket_startup() == 0);
+    padrig_socket_t rx = socket(AF_INET, SOCK_DGRAM, 0);
+    CHECK(rx != PADRIG_SOCKET_INVALID);
+    if (rx == PADRIG_SOCKET_INVALID) { padrig_socket_cleanup(); return; }
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof(a));
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    a.sin_port = 0;
+    CHECK(bind(rx, (struct sockaddr *)&a, sizeof(a)) == 0);
+    socklen_t alen = sizeof(a);
+    CHECK(getsockname(rx, (struct sockaddr *)&a, &alen) == 0);
+#ifdef _WIN32
+    DWORD tv = 3000; /* ms; a broken send path fails loudly instead of hanging */
+#else
+    struct timeval tv = {3, 0};
+#endif
+    CHECK(setsockopt(rx, SOL_SOCKET, SO_RCVTIMEO, (const char *)&tv, sizeof(tv)) == 0);
+    snprintf(spec, sizeof(spec), "udp:127.0.0.1:%u", (unsigned)ntohs(a.sin_port));
+    padrig_backend_t *b = padrig_backend_open(spec, err, sizeof(err));
+    CHECK(b != NULL);
+    if (b) {
+        const char *conn = "{\"action\":\"gpd_connect\",\"index\":0}";
+        const char *disc = "{\"action\":\"gpd_disconnect\",\"index\":0}";
+        const char *upd = "{\"action\":\"gpd_update\",\"index\":0,\"buttons\":4096,";
+        padrig_device_t dev;
+        padrig_device_init(&dev, 0);
+        padrig_device_connect(&dev, true);
+        CHECK(padrig_backend_connect(b, 0.0, &dev) == 0);
+        int r = (int)recv(rx, line, sizeof(line), 0);
+        CHECK(r == (int)strlen(conn));
+        CHECK(r > 0 && memcmp(line, conn, (size_t)r) == 0);
+        padrig_device_set_button(&dev, PADRIG_BUTTON_A, true);
+        CHECK(padrig_backend_update(b, 0.1, &dev) == 0);
+        r = (int)recv(rx, line, sizeof(line), 0);
+        CHECK(r >= (int)strlen(upd));
+        CHECK(r > 0 && strncmp(line, upd, strlen(upd)) == 0);
+        padrig_device_connect(&dev, false);
+        CHECK(padrig_backend_disconnect(b, 0.2, &dev) == 0);
+        r = (int)recv(rx, line, sizeof(line), 0);
+        CHECK(r == (int)strlen(disc));
+        CHECK(r > 0 && memcmp(line, disc, (size_t)r) == 0);
+        padrig_backend_close(b); /* closesocket + WSACleanup on Windows */
+    }
+    padrig_socket_close(rx);
+    padrig_socket_cleanup();
+}
+
+/* inject round-trip over AF_UNIX (POSIX and Win10 1803+), exact newline framing. */
+static void test_inject_loopback(void) {
+    char path[] = PADRIG_TEST_TMP "padrig_inject_XXXXXX";
+    char err[512], spec[300], line[512];
+    int fd = mkstemp(path);
+    CHECK(fd >= 0);
+    if (fd < 0) return;
+    close(fd);
+    unlink(path); /* bind needs a free name */
+    CHECK(padrig_socket_startup() == 0);
+    padrig_socket_t ls = socket(AF_UNIX, SOCK_STREAM, 0);
+    CHECK(ls != PADRIG_SOCKET_INVALID);
+    if (ls == PADRIG_SOCKET_INVALID) { padrig_socket_cleanup(); return; }
+    struct sockaddr_un un;
+    memset(&un, 0, sizeof(un));
+    un.sun_family = AF_UNIX;
+    snprintf(un.sun_path, sizeof(un.sun_path), "%s", path);
+    CHECK(bind(ls, (struct sockaddr *)&un, sizeof(un)) == 0);
+    CHECK(listen(ls, 1) == 0);
+    snprintf(spec, sizeof(spec), "inject:%s", path);
+    padrig_backend_t *b = padrig_backend_open(spec, err, sizeof(err));
+    CHECK(b != NULL); /* connect completes via the listen backlog */
+    padrig_socket_t peer = accept(ls, NULL, NULL);
+    CHECK(peer != PADRIG_SOCKET_INVALID);
+    if (b && peer != PADRIG_SOCKET_INVALID) {
+#ifdef _WIN32
+        DWORD tv = 3000;
+#else
+        struct timeval tv = {3, 0};
+#endif
+        CHECK(setsockopt(peer, SOL_SOCKET, SO_RCVTIMEO, (const char *)&tv, sizeof(tv)) == 0);
+        padrig_device_t dev;
+        padrig_device_init(&dev, 0);
+        padrig_device_connect(&dev, true);
+        CHECK(padrig_backend_connect(b, 0.0, &dev) == 0);
+        CHECK(recv_until_newline(peer, line, sizeof(line)) > 0);
+        CHECK(strcmp(line, "{\"action\":\"gpd_connect\",\"index\":0}\n") == 0);
+        padrig_device_set_button(&dev, PADRIG_BUTTON_A, true);
+        CHECK(padrig_backend_update(b, 0.1, &dev) == 0);
+        CHECK(recv_until_newline(peer, line, sizeof(line)) > 0);
+        CHECK(strncmp(line, "{\"action\":\"gpd_update\",\"index\":0,\"buttons\":4096,", 40) == 0);
+        padrig_device_connect(&dev, false);
+        CHECK(padrig_backend_disconnect(b, 0.2, &dev) == 0);
+        CHECK(recv_until_newline(peer, line, sizeof(line)) > 0);
+        CHECK(strcmp(line, "{\"action\":\"gpd_disconnect\",\"index\":0}\n") == 0);
+    }
+    if (b) padrig_backend_close(b);
+    if (peer != PADRIG_SOCKET_INVALID) padrig_socket_close(peer);
+    padrig_socket_close(ls);
+    padrig_socket_cleanup();
+    unlink(path);
 }
 
 static void bytes_to_hex(const uint8_t *bytes, size_t len, char *out) {
@@ -876,6 +1048,8 @@ int main(void) {
     test_scenario_errors();
     test_scenario_apply();
     test_backends();
+    test_udp_loopback();
+    test_inject_loopback();
     test_ojd_crypto_and_frame();
     test_ojd_config_errors();
     if (g_failures == 0) {
