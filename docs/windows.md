@@ -52,7 +52,7 @@ limitations are in [backends.md](backends.md).
 
 ## Platform-specific pieces
 
-- ojd backend: macOS only. On Windows it fails at open with a pointer to
+- ojd backend: macOS/Linux only (POSIX). On Windows it fails at open with a pointer to
   vigem; the crypto and frame formatting still compile and are unit-tested.
 - iohid backend: macOS only, fails at open elsewhere.
 - inject: Winsock has supported `AF_UNIX` stream sockets since Windows 10

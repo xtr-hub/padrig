@@ -9,7 +9,7 @@ Backends are selected with `--backend SPEC`. `padrig backends` prints the regist
 | `jsonl` | `jsonl` or `jsonl:/path` | wire JSON lines | stdout by default; `-` also means stdout |
 | `udp` | `udp:host:port` or `udp:[ipv6]:port` | wire JSON datagrams | resolves host with `getaddrinfo`; connects a UDP socket |
 | `inject` | `inject:/path`, alias `inject:unix:/path` | wire JSON lines | connects an `AF_UNIX` `SOCK_STREAM` socket; writes `\n`-terminated objects |
-| `ojd` | `ojd[:profile]` | macOS virtual gamepad | talks to a running OpenJoystickDriver endpoint; real `IOHIDResource`/GameController device |
+| `ojd` | `ojd[:profile]` | macOS/Linux virtual gamepad | talks to a running OpenJoystickDriver-compatible endpoint; on macOS publishes a real `IOHIDResource`/GameController device |
 | `vigem` | `vigem` | Windows virtual gamepad | virtual Xbox 360 pad through the ViGEmBus driver; fails at open on other platforms |
 | `iohid` | `iohid` | HID input reports | experimental direct `IOHIDUserDevice`; requires the restricted `com.apple.developer.hid.virtual.device` entitlement; fails at open otherwise |
 
@@ -165,7 +165,8 @@ directly to the endpoint.
 
 ### Tests and limitations
 
-- `tests/test_ojd_backend.py` is run by `make test` when `python3` exists. It
+- `tests/test_ojd_backend.py` is run by `make test` on Linux and macOS when
+  `python3` exists (the backend is POSIX-only, so the test is skipped on Windows). It
   uses a fake endpoint in a temporary directory and covers the HMAC proof,
   profile request, frame mapping, keepalive across a 2.5 s pause, rejection
   diagnostics, token-file permissions, mid-feed `Status` failures, doctor's

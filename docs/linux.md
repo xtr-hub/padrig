@@ -1,8 +1,8 @@
 # padrig on Linux
 
 Linux is a supported platform for the core, CLI, library, and bindings, and CI
-builds and tests it alongside macOS and Windows. Virtual Xbox controller
-backends live on macOS (ojd) and Windows (vigem).
+builds and tests it alongside macOS and Windows. The virtual gamepad
+backends are ojd (macOS and Linux) and vigem (Windows).
 
 ## Supported features
 
@@ -26,7 +26,7 @@ export PKG_CONFIG_PATH="$HOME/.local/lib/pkgconfig:$PKG_CONFIG_PATH"
 `pkg-config --cflags --libs padrig` reports the include path and the static
 archive's platform libs. The library is distributed as a static archive.
 
-## macOS-only pieces
+## Platform-specific backends
 
 - ojd backend: ordinary POSIX socket code that compiles on Linux and talks to
   an OpenJoystickDriver-compatible endpoint when one is available.

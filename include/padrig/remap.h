@@ -22,7 +22,7 @@ extern "C" {
  */
 typedef struct {
     padrig_button_t buttons[PADRIG_BUTTON_COUNT];
-    bool trigger_right[2]; /* index 0 = LT (false), index 1 = RT (true) */
+    bool trigger_right[2]; /* [src] is true when that trigger maps to RT; src 0 = LT, 1 = RT */
 } padrig_remap_t;
 
 /* Reset to the identity mapping. */
@@ -33,7 +33,8 @@ void padrig_remap_init(padrig_remap_t *remap);
  * padrig_button_from_name() aliases; triggers are "LT" and "RT". The resulting
  * mapping must be a one-to-one permutation (duplicate destinations, including
  * collisions with unmapped identity controls, are rejected). On failure remap
- * is left at identity and a message is written to err.
+ * is left at identity and a message is written to err (err may be NULL or
+ * errcap 0 to discard it).
  */
 bool padrig_remap_parse(padrig_remap_t *remap, const char *spec, char *err, size_t errcap);
 

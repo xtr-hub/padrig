@@ -271,8 +271,8 @@ install, permission, and host-adapter notes are in
 
 ## Scenario format
 
-Scenarios are newline-delimited JSON objects. Lines starting with `#` and blank
-lines are ignored.
+Scenarios are newline-delimited JSON objects. Blank lines and lines whose first
+non-space character is `#` are ignored.
 
 ```json
 {"t":0.000,"op":"connect","index":0}

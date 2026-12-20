@@ -27,7 +27,8 @@ typedef struct {
 } padrig_backend_info_t;
 
 /* Create a backend from a spec such as "dump", "jsonl:out.jsonl",
- * "udp:127.0.0.1:9876", "ojd[:profile]", "vigem", "iohid" or "null". */
+ * "udp:127.0.0.1:9876", "ojd[:profile]", "vigem", "iohid" or "null".
+ * err may be NULL or errcap 0 to discard the message. */
 padrig_backend_t *padrig_backend_open(const char *spec, char *err, size_t errcap);
 
 /* Dispatch helpers; return 0 on success, non-zero on failure. */
@@ -37,6 +38,8 @@ int padrig_backend_update(padrig_backend_t *backend, double time_s, const padrig
 void padrig_backend_close(padrig_backend_t *backend);
 
 size_t padrig_backend_count(void);
+/* Returns entry index of a static table (valid for the process lifetime), or
+ * NULL if index >= padrig_backend_count(). */
 const padrig_backend_info_t *padrig_backend_info(size_t index);
 
 /* Internal constructors implemented by each backend translation unit. */

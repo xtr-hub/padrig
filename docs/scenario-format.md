@@ -11,10 +11,12 @@ ignored. The machine-readable schema lives in
 |---------|--------|-------|
 | `t`     | number | seconds, >= 0, non-decreasing across the file; backwards timestamps fail with a line number |
 | `op`    | string | one of `connect`, `disconnect`, `press`, `release`, `button`, `trigger`, `stick`, `neutral` |
-| `index` | integer | 0 to 3, optional, default 0; selects the device index on `connect`, and `disconnect` carries it in wire output |
+| `index` | integer | 0 to 3, optional, default 0; selects the device index on `connect`. The wire `gpd_disconnect` carries the connected device index; a `disconnect` event's own `index` is ignored by `play` |
 
 The parser reads flat objects only. Extra fields are ignored. Unknown `op` values, non-finite numbers, fractional `index` values,
-and bad ranges are rejected with a line number. Trigger axis and stick tokens
+and bad ranges are rejected with a line number. Each line must be at most 4094
+bytes excluding the newline; longer lines and lines with embedded NUL bytes fail
+with a line number. Trigger axis and stick tokens
 are case-sensitive; accepted spellings are listed below.
 
 ## Operations

@@ -72,7 +72,8 @@ int16_t padrig_axis_from_unit(double value);
 double padrig_axis_to_unit(int16_t value);
 
 /* Serialize state into compact JSON buffers. Returns the number of bytes
- * written (excluding the terminator), or -1 on truncation. */
+ * written (excluding the terminator), or -1 on truncation or invalid arguments;
+ * on failure buf[0] is set to '\0' when buf and cap are valid. */
 int padrig_device_format_gpd_update(const padrig_device_t *device, char *buf, size_t cap);
 int padrig_device_format_gpd_connect(const padrig_device_t *device, char *buf, size_t cap);
 int padrig_device_format_gpd_disconnect(const padrig_device_t *device, char *buf, size_t cap);
