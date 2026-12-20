@@ -413,7 +413,7 @@ typedef struct {
     uint8_t token_key[32];
     int fd;
     pthread_t keepalive;
-    int thread_started;
+    int thread_started; /* dispatch thread only; the keepalive never reads it */
     int stop;
     int thread_failed;
     char fail_note[256];
@@ -620,8 +620,10 @@ static int ojd_line_is_failure(const char *line) {
 }
 
 /* Consumes pending host lines, watching for the Status failure that ends a
- * feed. Call with ctx->lock held; returns 1 once the feed is over and the
- * reason is recorded in thread_failed/fail_note. */
+ * feed. Call with ctx->lock held. Returns 1 once the feed is over (reason in
+ * thread_failed/fail_note), 0 when nothing is pending, -1 when the per-call
+ * cap was hit and more data may be waiting. Overlong lines are parsed from
+ * their prefix; kind, status and code lead the JSON. */
 static int ojd_drain_host_lines(ojd_ctx_t *ctx, int fd) {
     size_t drained = 0;
     while (drained < 64u * 1024u) {
@@ -632,19 +634,17 @@ static int ojd_drain_host_lines(ojd_ctx_t *ctx, int fd) {
             for (ssize_t i = 0; i < r; ++i) {
                 char ch = scratch[i];
                 if (ch == '\n') {
-                    if (!ctx->drain_overflow) {
-                        ctx->drain_line[ctx->drain_len] = '\0';
-                        if (ctx->drain_len > 0 && ctx->drain_line[ctx->drain_len - 1] == '\r')
-                            ctx->drain_line[ctx->drain_len - 1] = '\0';
-                        if (ojd_line_is_failure(ctx->drain_line)) {
-                            char note[256];
-                            status_summary(ctx->drain_line, note, sizeof(note));
-                            if (!ctx->stop && ctx->thread_failed == 0) {
-                                ctx->thread_failed = ECONNRESET;
-                                snprintf(ctx->fail_note, sizeof(ctx->fail_note), "%s", note);
-                            }
-                            return 1;
+                    ctx->drain_line[ctx->drain_len] = '\0';
+                    if (ctx->drain_len > 0 && ctx->drain_line[ctx->drain_len - 1] == '\r')
+                        ctx->drain_line[ctx->drain_len - 1] = '\0';
+                    if (ojd_line_is_failure(ctx->drain_line)) {
+                        char note[256];
+                        status_summary(ctx->drain_line, note, sizeof(note));
+                        if (!ctx->stop && ctx->thread_failed == 0) {
+                            ctx->thread_failed = ECONNRESET;
+                            snprintf(ctx->fail_note, sizeof(ctx->fail_note), "%s", note);
                         }
+                        return 1;
                     }
                     ctx->drain_len = 0;
                     ctx->drain_overflow = 0;
@@ -665,7 +665,7 @@ static int ojd_drain_host_lines(ojd_ctx_t *ctx, int fd) {
         if (!ctx->stop && ctx->thread_failed == 0) ctx->thread_failed = errno;
         return 1;
     }
-    return 0;
+    return -1;
 }
 
 static void *ojd_keepalive_main(void *arg) {
@@ -679,7 +679,7 @@ static void *ojd_keepalive_main(void *arg) {
         int fd = ctx->fd;
         int ended = (!stop && fd >= 0) ? ojd_drain_host_lines(ctx, fd) : 0;
         pthread_mutex_unlock(&ctx->lock);
-        if (stop || fd < 0 || ended) break;
+        if (stop || fd < 0 || ended > 0) break;
 
         struct timespec nap;
         nap.tv_sec = 0;
@@ -693,8 +693,9 @@ static void *ojd_keepalive_main(void *arg) {
             if (ojd_send_all(ctx->fd, kKeepAlive, sizeof(kKeepAlive) - 1) != 0) {
                 int saved = errno;
                 /* A revoked feed explains itself in a Status line right before
-                 * the close; read it before blaming the broken pipe. */
-                ojd_drain_host_lines(ctx, ctx->fd);
+                 * the close; read it before blaming the broken pipe. The feed
+                 * is dead, so drain until the queue empties or the end shows. */
+                while (ojd_drain_host_lines(ctx, ctx->fd) == -1) {}
                 if (ctx->thread_failed == 0) ctx->thread_failed = saved;
             }
         }
@@ -1035,15 +1036,18 @@ static int ojd_send_frame(ojd_ctx_t *ctx, const padrig_device_t *device) {
     int saved = errno;
     char note[256];
     note[0] = '\0';
+    int failed = 0;
     if (rc != 0) {
         /* Same race as the keepalive send: the host may have revoked the feed
          * and explained why right before closing. Prefer that over EPIPE. */
-        ojd_drain_host_lines(ctx, ctx->fd);
-        if (ctx->thread_failed != 0) snprintf(note, sizeof(note), "%s", ctx->fail_note);
+        while (ojd_drain_host_lines(ctx, ctx->fd) == -1) {}
+        failed = ctx->thread_failed;
+        if (failed != 0) snprintf(note, sizeof(note), "%s", ctx->fail_note);
     }
     pthread_mutex_unlock(&ctx->lock);
     if (rc != 0) {
         if (note[0]) fprintf(stderr, "ojd: endpoint closed the feed: %s\n", note);
+        else if (failed != 0) fprintf(stderr, "ojd: endpoint connection lost: %s\n", strerror(failed));
         else fprintf(stderr, "ojd: failed to send frame: %s\n", strerror(saved));
     }
     return rc;
@@ -1075,8 +1079,19 @@ static int ojd_disconnect(void *vctx, double time_s, const padrig_device_t *devi
     (void)device;
     ojd_ctx_t *ctx = (ojd_ctx_t *)vctx;
     if (!ctx) return 0;
+    /* A revocation that lands after the last frame still fails the playback. */
+    pthread_mutex_lock(&ctx->lock);
+    int failed = ctx->thread_failed;
+    char note[256];
+    snprintf(note, sizeof(note), "%s", ctx->fail_note);
+    pthread_mutex_unlock(&ctx->lock);
     /* Closing the endpoint connection removes the virtual gamepad and releases inputs. */
     ojd_close_session(ctx);
+    if (failed != 0) {
+        if (note[0]) fprintf(stderr, "ojd: endpoint closed the feed: %s\n", note);
+        else fprintf(stderr, "ojd: endpoint connection lost: %s\n", strerror(failed));
+        return -1;
+    }
     return 0;
 }
 
@@ -1173,14 +1188,16 @@ padrig_backend_t *padrig_backend_ojd_open(const char *profile_arg, char *err, si
  * stay portable for the unit tests. */
 
 int padrig_ojd_probe(char *detail, size_t detailcap) {
-    snprintf(detail, detailcap, "ojd is only available on macOS (OpenJoystickDriver)");
+    if (detail && detailcap)
+        snprintf(detail, detailcap, "ojd is only available on macOS (OpenJoystickDriver)");
     return -1;
 }
 
 padrig_backend_t *padrig_backend_ojd_open(const char *profile_arg, char *err, size_t errcap) {
     (void)profile_arg;
-    snprintf(err, errcap,
-             "ojd backend is only available on macOS; on Windows use --backend vigem");
+    if (err && errcap)
+        snprintf(err, errcap,
+                 "ojd backend is only available on macOS; on Windows use --backend vigem");
     return NULL;
 }
 
