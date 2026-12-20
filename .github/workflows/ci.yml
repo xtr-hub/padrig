@@ -57,13 +57,13 @@ jobs:
             diffutils
             pkg-config
             mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-nodejs
             mingw-w64-x86_64-python
             mingw-w64-x86_64-python-pip
             mingw-w64-x86_64-python-setuptools
             mingw-w64-x86_64-python-wheel
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
+      # node/npm come from MSYS2 (above): setup-node's native node is hidden by the
+      # minimal msys2 login-shell PATH, which silently skipped every Node test.
       - name: Build and test
         run: |
           export CC=gcc
