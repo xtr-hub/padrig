@@ -26,7 +26,8 @@ Typical uses:
   OpenJoystickDriver app. Applications that enumerate `GCController` see it as
   `GCXboxGamepad`, while macOS lists it as Xbox Wireless Controller. Setup,
   profiles, and the token environment variable are documented in
-  [`../backends.md`](../backends.md). Add `--repeat N` or `--loop` to keep a
+  [`../backends.md`](../backends.md). On Windows, `--backend vigem` publishes a
+  virtual Xbox 360 pad through the ViGEmBus driver instead. Add `--repeat N` or `--loop` to keep a
   deterministic sweep running while you observe the application or remote-play
   host; see [`../verification.md`](../verification.md) for the layer-by-layer
   checks.
@@ -34,7 +35,7 @@ Typical uses:
   axes are signed 16-bit integers (-32768 to 32767). The ojd backend negates Y
   for OJD frames, whose Y axis is positive down.
 
-Scope: scenario playback, wire JSON output, and OJD virtual-gamepad publishing.
+Scope: scenario playback, wire JSON output, and OJD/vigem virtual-gamepad publishing.
 For the ojd path, OJD owns entitlements and TCC. The iohid path requires
 Apple's restricted entitlement in the consuming build. Repository files contain
 only generic synthetic fixtures.

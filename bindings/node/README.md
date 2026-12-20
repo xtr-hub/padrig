@@ -81,7 +81,7 @@ return the CLI version line, for example `padrig 0.1.0`; `spawn()` returns a
 The sync and async helpers throw `PadrigNotFoundError` when the binary is
 missing, while `spawn` emits an `'error'` event on the child.
 
-## Security and Linux notes
+## Security notes
 
 The child inherits the parent environment or the custom `options.env` you
 pass. Pin `PADRIG_BIN` to an absolute path in CI. See

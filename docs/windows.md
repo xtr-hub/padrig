@@ -18,7 +18,7 @@ The Makefile recognizes MinGW (`MINGW64_NT`) and Git's MSYS environment
 (`MSYS_NT`). The simplest setup is an MSYS2 MINGW64 shell:
 
 ```sh
-pacman -S make pkg-config mingw-w64-x86_64-gcc
+pacman -S make diffutils pkg-config mingw-w64-x86_64-gcc
 make clean && make
 make test
 ```
@@ -30,7 +30,8 @@ SetupAPI for vigem bus discovery; no pthreads are needed.
 
 `make install PREFIX=...` installs `padrig.exe`, the static library, headers,
 and `padrig.pc`. The Python and Node bindings find the binary through
-`PADRIG_BIN` or PATH, like on other platforms.
+`PADRIG_BIN` or PATH, like on other platforms. Point `PADRIG_BIN` at
+`build/padrig.exe`; the bindings use the path verbatim and do not append `.exe`.
 
 ## Virtual gamepad with vigem
 
@@ -39,7 +40,7 @@ once (administrator rights). padrig talks to the bus directly, so no
 ViGEmClient.dll or other runtime is needed.
 
 ```sh
-./build/padrig doctor    # reports "vigem bus : ViGEmBus ready"
+./build/padrig doctor    # reports "vigem bus       : ViGEmBus ready"
 ./build/padrig play --scenario examples/demo.jsonl --backend vigem --realtime
 ```
 
@@ -56,6 +57,9 @@ limitations are in [backends.md](backends.md).
   1803, so the same `inject:/path` spec works against a local listener.
 - `--loop` stops on Ctrl-C with exit status 130, as on POSIX. The shell
   test suite skips its POSIX signal checks on Windows.
+- Library embedders that write jsonl or dump to stdout must set binary mode
+  themselves (`_setmode(_fileno(stdout), _O_BINARY)`); the CLI does this in
+  `main`, but a library consumer owns its own stdio.
 
 ## Security and permissions
 

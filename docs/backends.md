@@ -34,8 +34,8 @@ to an already-bound socket.
 ```
 
 Constraints: the path must fit in `sockaddr_un.sun_path`, which allows 103
-bytes on macOS, 107 on Linux, and 108 on Windows (Winsock `AF_UNIX`, Windows
-10 1803 or later). The listener must already be bound and listening, and
+bytes on macOS and 107 on Linux and Windows (Winsock `AF_UNIX`, Windows 10
+1803 or later). The listener must already be bound and listening, and
 writes are synchronous and blocking, so the peer should read promptly.
 
 ## udp
@@ -178,13 +178,13 @@ directly to the endpoint.
 vigem publishes a real virtual Xbox 360 Controller (USB 045E:028E) through the
 [ViGEmBus](https://github.com/nefarius/ViGEmBus) driver. It sends the bus
 IOCTLs directly, so no ViGEmClient.dll or other runtime is needed. The pad
-shows up in XInput slots, GameController-style monitors, and games.
+shows up in XInput slots, controller monitors, and games.
 
 ### Prerequisites
 
 Install the ViGEmBus driver once (administrator rights). `padrig doctor`
-reports `vigem bus : ViGEmBus ready` when the bus answers; without the driver
-the backend fails at open with `vigem: ViGEmBus not found`.
+reports `vigem bus       : ViGEmBus ready` when the bus answers; without the driver
+the backend fails at open with `vigem: ViGEmBus not found (install the ViGEmBus driver)`.
 
 ### Usage
 
@@ -196,10 +196,10 @@ the backend fails at open with `vigem: ViGEmBus not found`.
 
 Playback semantics:
 
-- `connect` plugs a target into the bus. Slots are owned per bus handle, so
-  padrig scans serial numbers until a free one plugs in; another app's virtual
-  pad simply occupies an earlier slot. It then waits for the device to become
-  ready and submits the initial state.
+- `connect` plugs a target into the bus. The bus picks the XInput slot;
+  padrig scans serial numbers until one plugs in, like the reference client.
+  Another app's virtual pad simply occupies an earlier slot. It then waits for
+  the device to become ready and submits the initial state.
 - Each state update submits one full XUSB report. The wire state maps 1:1,
   Y up included, so no axis conversion happens here.
 - The bus only accepts a report while xusb.sys has an interrupt read pending.

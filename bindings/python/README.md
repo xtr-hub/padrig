@@ -73,7 +73,7 @@ include the command's stdout and stderr. For a long-running `play --loop`
 process, keep the `Popen` handle and send it `SIGINT` when the test ends; OJD
 must be configured for the ojd backend.
 
-## Linux and security notes
+## Security notes
 
 The wrapper invokes the CLI with argv arrays. Pin `PADRIG_BIN` to an absolute
 path in CI to avoid `PATH` shadowing. See

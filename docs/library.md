@@ -19,7 +19,7 @@ make install PREFIX="$HOME/.local"
 Install tree:
 
 ```text
-$PREFIX/bin/padrig
+$PREFIX/bin/padrig   # padrig.exe on Windows
 $PREFIX/lib/libpadrig.a
 $PREFIX/lib/pkgconfig/padrig.pc
 $PREFIX/include/padrig/*.h
@@ -38,7 +38,8 @@ cc -std=c99 my_test.c $(pkg-config --cflags padrig) $(pkg-config --libs padrig) 
 ```
 
 `padrig.pc` lists the platform libraries the static archive needs (`-pthread`
-and `-lm`, plus IOKit and CoreFoundation on macOS). Include
+and `-lm`, plus IOKit and CoreFoundation on macOS; `ws2_32`, `winmm`, and
+`setupapi` on Windows). Include
 `<padrig/padrig.h>` for the umbrella header, or pick individual headers such as
 `<padrig/scenario.h>`, `<padrig/remap.h>`, and `<padrig/backend.h>`.
 
@@ -202,5 +203,5 @@ Pass `PADRIG_OJD_TOKEN` through the child's environment.
   `make install` tree and point users at padrig and `pkg-config padrig`.
 - Publishing: the packages are standard PyPI sdist/wheel and npm tarballs.
 
-See also [security.md](security.md), [linux.md](linux.md), and the
-[verification playbook](verification.md).
+See also [security.md](security.md), [linux.md](linux.md), [windows.md](windows.md),
+and the [verification playbook](verification.md).

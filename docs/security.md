@@ -6,8 +6,8 @@ code, and keep credentials separate.
 
 ## Tokens and OJD
 
-The ojd backend is the only part of padrig that talks to a privileged local
-driver app. It uses a control token from the environment or a private file:
+The ojd backend talks to a privileged local driver app. It uses a control
+token from the environment or a private file:
 
 ```sh
 export PADRIG_OJD_TOKEN='ojd_...'   # keep this value out of repository files
@@ -44,6 +44,10 @@ On macOS, the real virtual gamepad path is the ojd backend. OpenJoystickDriver
 owns the entitlement and user grants; padrig sends frames over the local
 endpoint using a token the user created and checks that the endpoint socket
 belongs to the current user. Linux details are in [linux.md](linux.md).
+
+On Windows, vigem opens the ViGEmBus driver directly; installing the driver
+needs administrator rights, playback runs as a normal user. Windows details
+are in [windows.md](windows.md).
 
 ## Network and socket backends
 

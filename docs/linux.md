@@ -45,8 +45,8 @@ an unprivileged userspace process.
 
 - Run padrig as your normal user. `$HOME/.local` is a suitable personal
   prefix; packagers can use `/usr/local`.
-- The ojd backend reads `PADRIG_OJD_TOKEN` from the environment only; see
-  [security.md](security.md).
+- The ojd backend reads the token from `PADRIG_OJD_TOKEN` or a 0600
+  `PADRIG_OJD_TOKEN_FILE`, never from arguments; see [security.md](security.md).
 - The udp backend is unauthenticated, and inject connects to the UNIX socket you
   name.
   Use a local test listener or trusted host, and keep socket files in a private

@@ -228,7 +228,7 @@ It talks to the bus directly, so no ViGEmClient.dll is needed. Install the
 driver once, then:
 
 ```sh
-./build/padrig doctor    # reports "vigem bus : ViGEmBus ready"
+./build/padrig doctor    # reports "vigem bus       : ViGEmBus ready"
 ./build/padrig play --scenario examples/demo.jsonl --backend vigem --realtime
 ```
 

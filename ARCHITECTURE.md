@@ -1,6 +1,6 @@
 # Architecture
 
-padrig is a standalone C99/POSIX repository. Keep it buildable and don't
+padrig is a standalone C99 repository. Keep it buildable and don't
 commit machine paths, device IDs, tokens, logs, screenshots, or binaries.
 
 ## Layout
@@ -8,7 +8,7 @@ commit machine paths, device IDs, tokens, logs, screenshots, or binaries.
 ```text
 include/padrig/      public C headers; umbrella header padrig/padrig.h
 src/core/            portable state machine, scenario parser, remapper
-src/backends/        dump, jsonl, udp, inject, ojd, iohid, null; registry in backend.c
+src/backends/        dump, jsonl, udp, inject, ojd, vigem, iohid, null; registry in backend.c
 src/cli/             argument parsing, timing, orchestration
 packaging/           pkg-config template
 bindings/python/     thin subprocess wrapper
@@ -20,7 +20,7 @@ Shell scripts use kebab-case. C and Python source files use snake_case.
 
 ## Boundaries
 
-- core uses only portable headers and builds identically on Linux and macOS.
+- core uses only portable headers and builds identically on Linux, macOS, and Windows.
 - Backends implement `padrig_backend_ops_t`, receive immutable device
   snapshots, and leave scenario parsing to core.
 - The CLI owns timing, file loading, and backend selection.
@@ -57,7 +57,7 @@ disconnect, update, and close.
 - Connect/disconnect calls must tolerate repeated or out-of-order use.
 - Backends do not call `exit()` or write stdout, except dump and jsonl.
   Diagnostics go to stderr or the error buffer.
-- Existing backends: null, dump, jsonl, udp, inject, ojd, iohid.
+- Existing backends: null, dump, jsonl, udp, inject, ojd, vigem, iohid.
 - To add one: implement `src/backends/backend_<name>.c`, declare the internal
   constructor in `include/padrig/backend.h`, register it in
   `src/backends/backend.c`, add it to `LIB_SRCS` in the `Makefile`, test it, and
@@ -74,7 +74,7 @@ disconnect, update, and close.
 ## Build and test
 
 - C99, warning-free with the flags in `Makefile`; code style is in `.editorconfig`.
-- `make` builds `build/padrig`, `build/libpadrig.a`, and `build/padrig.pc`.
+- `make` builds `build/padrig` (`padrig.exe` on Windows), `build/libpadrig.a`, and `build/padrig.pc`.
   `make install` installs the CLI, static library, headers, and pkg-config file
   under `PREFIX`/`DESTDIR`; installed data files stay 0644, executables 0755.
 - Run `make clean && make && make test`. `make test` covers the C suite, CLI
@@ -90,7 +90,7 @@ disconnect, update, and close.
 
 - Keep tokens in environment variables.
 - Keep Linux code and tests unprivileged: no root, `/dev/uinput`, or kernel
-  modules. Document ojd and iohid platform limits.
+  modules. Document ojd, vigem, and iohid platform limits.
 - Keep iohid reporting missing entitlements; the CLI exits non-zero.
 - Pass arguments to the CLI as arrays and keep environment values out of
   arguments and error messages. Set `PADRIG_BIN` in CI.
