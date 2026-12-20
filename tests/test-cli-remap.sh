@@ -115,6 +115,14 @@ expect_rc 2 "$padrig" validate --scenario examples/press_a.jsonl \
     --remap-file "$tmp/sub.remap" --quiet
 grep -q "multiple '=' in remap mapping" "$tmp/stderr" || fail "0x1A remap file diagnostic"
 
+# A leading UTF-8 BOM (Windows Notepad/PowerShell) is encoding, not content: strip
+# it on line 1 so a BOM-prefixed remap file parses like a scenario does.
+printf '\357\273\277A=B,B=A\n' >"$tmp/bom.remap"
+"$padrig" play --scenario examples/press_a.jsonl --backend jsonl \
+    --remap-file "$tmp/bom.remap" --quiet >"$tmp/bom_play.jsonl"
+grep -q '"buttons":8192' "$tmp/bom_play.jsonl" ||
+    fail "BOM-prefixed remap file was not applied"
+
 # Failed remap leaves existing output intact.
 printf 'keep\n' >"$tmp/keep.jsonl"
 expect_rc 1 "$padrig" remap --scenario "$tmp/missing.jsonl" --remap 'A=B,B=A' \
