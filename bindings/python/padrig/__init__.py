@@ -12,6 +12,7 @@ import math
 import os
 import shutil
 import subprocess
+import threading
 from dataclasses import dataclass
 from typing import Any, List, Mapping, Optional, Sequence, Tuple, Union
 
@@ -116,8 +117,28 @@ def _path_arg(value: PathLike) -> str:
     return os.fspath(value)
 
 
+def _text(value: Any) -> str:
+    # communicate() returns str on normal completion, but TimeoutExpired carries
+    # raw bytes (POSIX) or None (Windows); normalize to the str result contract.
+    if value is None:
+        return ""
+    if isinstance(value, bytes):
+        return value.decode("utf-8", "replace")
+    return value
+
+
 def _option_arg(value: Any) -> str:
-    return str(value)
+    # Mirror the argv coercion (and Node's toArgv): reject containers pre-spawn
+    # rather than str()-coercing {} into a CLI argument that fails later.
+    if isinstance(value, os.PathLike):
+        return os.fspath(value)
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (str, int, float)):
+        return str(value)
+    raise TypeError(
+        f"padrig options must be str, numbers or paths, got {type(value).__name__}"
+    )
 
 
 def default_binary() -> str:
@@ -208,8 +229,11 @@ class Padrig:
             or not isinstance(timeout, (int, float))
             or not math.isfinite(timeout)
             or timeout <= 0
+            or timeout > threading.TIMEOUT_MAX
         ):
-            raise ValueError("timeout must be a positive finite number of seconds")
+            # Above the platform's timeout limit communicate() raises OverflowError
+            # mid-wait; reject up front so a huge value is a clean ValueError.
+            raise ValueError("timeout must be a positive finite number of seconds within the platform limit")
         binary = self.binary
         cmd = _command_line(binary, args)
         argv = tuple(cmd[1:])
@@ -236,11 +260,15 @@ class Padrig:
             # The bound is on the CLI's lifetime, not pipe EOF: if it already
             # exited (a grandchild may still hold the pipe), this is not a timeout.
             if proc.poll() is not None:
+                # POSIX attaches partial output as bytes even in text mode; decode
+                # to honor the str contract. Windows reads pipes to EOF in one shot,
+                # so a grandchild outliving the deadline leaves exc.output None and
+                # the already-written output cannot be recovered here (see README).
                 result = CommandResult(
                     args=argv,
                     returncode=proc.returncode,
-                    stdout=exc.output or "",
-                    stderr=exc.stderr or "",
+                    stdout=_text(exc.output),
+                    stderr=_text(exc.stderr),
                 )
                 if check is not False and proc.returncode != 0:
                     raise PadrigError(result.args, result)
@@ -249,9 +277,15 @@ class Padrig:
                 proc.terminate()
                 try:
                     out, errout = proc.communicate(timeout=_TIMEOUT_GRACE_S)
-                except subprocess.TimeoutExpired:
+                except subprocess.TimeoutExpired as grace_exc:
                     proc.kill()
-                    out, errout = proc.communicate()
+                    try:
+                        out, errout = proc.communicate(timeout=_TIMEOUT_GRACE_S)
+                    except subprocess.TimeoutExpired as kill_exc:
+                        # A grandchild can hold the pipes past the kill; take what
+                        # was captured rather than waiting for EOF (may never come).
+                        out = kill_exc.output or grace_exc.output
+                        errout = kill_exc.stderr or grace_exc.stderr
             except BaseException:
                 # A KeyboardInterrupt during the grace window must still kill+reap
                 # the child; the CLI traps SIGTERM, so it would otherwise orphan.
@@ -261,8 +295,8 @@ class Padrig:
             result = CommandResult(
                 args=argv,
                 returncode=proc.returncode,
-                stdout=out or "",
-                stderr=errout or "",
+                stdout=_text(out),
+                stderr=_text(errout),
             )
             raise PadrigTimeoutError(result.args, result, timeout) from None
         except BaseException:
@@ -302,6 +336,14 @@ class Padrig:
             kwargs["env"] = _clean_env(kwargs["env"])
         binary = self.binary
         cmd = _command_line(binary, args)
+        cwd = kwargs.get("cwd")
+        if cwd is not None:
+            # Pre-check like run() so a bad cwd is ENOENT, not the platform's
+            # ENOTDIR (Windows) leaking through Popen.
+            cwd_path = _path_arg(cwd)
+            if not os.path.isdir(cwd_path):
+                raise FileNotFoundError(errno.ENOENT, "cwd does not exist", cwd_path)
+            kwargs["cwd"] = cwd_path
         # Match run(): the CLI emits UTF-8, so never fall back to the locale
         # (cp936/strict on Windows kills the reader thread on non-ASCII content).
         # Pin these rather than setdefault so a caller override cannot reintroduce

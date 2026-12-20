@@ -72,9 +72,11 @@ returns the CLI version line, for example `padrig 0.1.0`; `popen()` returns a
 Missing binaries raise `PadrigNotFoundError`. Pass a positive `timeout=`
 (seconds) to bound a call; on expiry the CLI gets SIGTERM and a short grace to
 close its backend, then SIGKILL, and `PadrigTimeoutError` (a `PadrigError`
-subclass) is raised with the partial output regardless of `check`. Arguments
-must be strings, numbers, or paths; a bare string or other types raise
-`TypeError`.
+subclass) is raised with the partial output regardless of `check`. On Windows a
+grandchild that keeps the pipe open past the deadline defeats CPython's
+read-to-EOF `communicate`, so the partial output is lost there; POSIX keeps it.
+Arguments must be strings, numbers, booleans, or paths; a bare string or other
+types raise `TypeError`.
 
 The child inherits environment variables such as `PADRIG_OJD_TOKEN`; errors
 include the command's stdout and stderr. Passing `env=` to `run()` or `popen()`

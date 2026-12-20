@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -318,6 +321,11 @@ class PadrigBindingTests(unittest.TestCase):
         pyclient = padrig.Padrig(sys.executable)
         result = pyclient.run(["-c", code], timeout=0.2)
         self.assertEqual(result.returncode, 0)
+        if os.name != "nt":
+            # POSIX attaches partial output as bytes even in text mode; it must be
+            # decoded to str. Windows reads pipes to EOF in one shot, so a grandchild
+            # outliving the deadline leaves the output unrecoverable (see README).
+            self.assertEqual(result.stdout, "done\n")
 
     def test_grace_window_interrupt_kills_child(self):
         # A KeyboardInterrupt during the SIGTERM grace window must still kill+reap;
@@ -349,6 +357,53 @@ class PadrigBindingTests(unittest.TestCase):
         for bad in (float("nan"), float("inf"), float("-inf"), "5", True):
             with self.assertRaises(ValueError):
                 CLIENT.run(["version"], timeout=bad)
+
+    def test_timeout_above_platform_limit_rejected(self):
+        # A huge finite timeout passes isfinite but overflows communicate(); reject
+        # it up front as a clean ValueError instead of a mid-wait OverflowError.
+        for bad in (threading.TIMEOUT_MAX + 1, 1e308):
+            with self.assertRaises(ValueError):
+                CLIENT.run(["version"], timeout=bad)
+
+    def test_option_arg_coerced_like_args(self):
+        self.assertEqual(padrig._option_arg(True), "true")
+        self.assertEqual(padrig._option_arg(False), "false")
+        self.assertEqual(padrig._option_arg(5), "5")
+        self.assertEqual(padrig._option_arg(Path("x")), "x")
+        for bad in ({}, [1], None, object()):
+            with self.assertRaises(TypeError):
+                padrig._option_arg(bad)
+
+    def test_container_option_rejected_pre_spawn(self):
+        # A container option must fail with TypeError before spawning, not be
+        # str()-coerced into a CLI argument that fails later with a confusing error.
+        with self.assertRaises(TypeError):
+            CLIENT.play(REPO / "examples" / "press_a.jsonl", speed={})
+
+    def test_popen_bad_cwd_is_enoent(self):
+        with self.assertRaises(FileNotFoundError) as ctx:
+            CLIENT.popen(["version"], cwd=self.tmpdir / "no-such-dir")
+        self.assertEqual(ctx.exception.errno, errno.ENOENT)
+
+    def test_timeout_with_grandchild_holding_pipe_is_bounded(self):
+        if os.name == "nt":
+            self.skipTest("Windows communicate reads to EOF; Node parity covers it")
+        # Child ignores SIGTERM and a grandchild holds the pipe past SIGKILL; the
+        # post-kill drain must be bounded, not wait for the grandchild's EOF.
+        code = (
+            "import subprocess,sys,signal,time;"
+            "signal.signal(signal.SIGTERM, signal.SIG_IGN);"
+            "subprocess.Popen([sys.executable,'-c','import time;time.sleep(3)'],"
+            "stdout=sys.stdout,stderr=sys.stderr);"
+            "sys.stdout.write('partial\\n');sys.stdout.flush();"
+            "time.sleep(30)"
+        )
+        pyclient = padrig.Padrig(sys.executable)
+        t0 = time.monotonic()
+        with self.assertRaises(padrig.PadrigTimeoutError):
+            pyclient.run(["-c", code], timeout=0.2)
+        # deadline 0.2 + grace 0.5 + post-kill grace 0.5 ~ 1.2s; grandchild holds 3s.
+        self.assertLess(time.monotonic() - t0, 2.5)
 
     def test_popen_universal_newlines_alias_rejected(self):
         with self.assertRaises(TypeError):
