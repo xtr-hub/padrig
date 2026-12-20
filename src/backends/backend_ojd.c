@@ -410,6 +410,7 @@ typedef struct {
     int thread_started;
     int stop;
     int thread_failed;
+    char fail_note[256];
     pthread_mutex_t lock;
 } ojd_ctx_t;
 
@@ -581,14 +582,26 @@ static void ojd_close_session(ojd_ctx_t *ctx) {
     fd = ctx->fd;
     ctx->fd = -1;
     ctx->thread_failed = 0;
+    ctx->fail_note[0] = '\0';
     pthread_mutex_unlock(&ctx->lock);
     if (fd >= 0) close(fd);
+}
+
+/* OJD ends a feed with a Status line whose status is Failure. */
+static int ojd_line_is_failure(const char *line) {
+    if (!json_kind_is(line, "Status")) return 0;
+    char status[32];
+    return json_get_string(line, "status", status, sizeof(status)) == 1 &&
+           strcmp(status, "Failure") == 0;
 }
 
 static void *ojd_keepalive_main(void *arg) {
     ojd_ctx_t *ctx = (ojd_ctx_t *)arg;
     static const char kKeepAlive[] =
         "{\"apiVersion\":\"" PADRIG_OJD_API "\",\"kind\":\"KeepAlive\"}\n";
+    char line[PADRIG_OJD_LINE_MAX];
+    size_t linelen = 0;
+    int overflow = 0;
     int ticks = 0;
     for (;;) {
         pthread_mutex_lock(&ctx->lock);
@@ -597,13 +610,38 @@ static void *ojd_keepalive_main(void *arg) {
         pthread_mutex_unlock(&ctx->lock);
         if (stop || fd < 0) break;
 
-        /* Drain up to 64 KiB of RumbleCommand lines per poll. */
+        /* Drain up to 64 KiB of host lines per poll; a Status failure ends the feed. */
         size_t drained = 0;
         while (drained < 64u * 1024u) {
             char scratch[512];
             ssize_t r = recv(fd, scratch, sizeof(scratch), MSG_DONTWAIT);
             if (r > 0) {
                 drained += (size_t)r;
+                for (ssize_t i = 0; i < r; ++i) {
+                    char ch = scratch[i];
+                    if (ch == '\n') {
+                        if (!overflow) {
+                            line[linelen] = '\0';
+                            if (linelen > 0 && line[linelen - 1] == '\r') line[linelen - 1] = '\0';
+                            if (ojd_line_is_failure(line)) {
+                                char note[256];
+                                status_summary(line, note, sizeof(note));
+                                pthread_mutex_lock(&ctx->lock);
+                                if (!ctx->stop && ctx->thread_failed == 0) {
+                                    ctx->thread_failed = ECONNRESET;
+                                    snprintf(ctx->fail_note, sizeof(ctx->fail_note), "%s", note);
+                                }
+                                pthread_mutex_unlock(&ctx->lock);
+                                return NULL;
+                            }
+                        }
+                        linelen = 0;
+                        overflow = 0;
+                    } else if (!overflow) {
+                        if (linelen + 1 < sizeof(line)) line[linelen++] = ch;
+                        else overflow = 1;
+                    }
+                }
                 continue;
             }
             if (r == 0) {
@@ -921,6 +959,7 @@ static int ojd_open_session(ojd_ctx_t *ctx, char *err, size_t errcap) {
     ctx->fd = fd;
     ctx->stop = 0;
     ctx->thread_failed = 0;
+    ctx->fail_note[0] = '\0';
     pthread_mutex_unlock(&ctx->lock);
     fd = -1; /* owned by ctx now */
     if (pthread_create(&ctx->keepalive, NULL, ojd_keepalive_main, ctx) != 0) {
@@ -951,8 +990,11 @@ static int ojd_send_frame(ojd_ctx_t *ctx, const padrig_device_t *device) {
     pthread_mutex_lock(&ctx->lock);
     if (ctx->thread_failed != 0) {
         int saved = ctx->thread_failed;
+        char note[256];
+        snprintf(note, sizeof(note), "%s", ctx->fail_note);
         pthread_mutex_unlock(&ctx->lock);
-        fprintf(stderr, "ojd: endpoint connection lost: %s\n", strerror(saved));
+        if (note[0]) fprintf(stderr, "ojd: endpoint closed the feed: %s\n", note);
+        else fprintf(stderr, "ojd: endpoint connection lost: %s\n", strerror(saved));
         return -1;
     }
     if (ctx->fd < 0) {
