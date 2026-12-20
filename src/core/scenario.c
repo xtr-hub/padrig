@@ -285,7 +285,10 @@ static bool parse_line(const char *line, int lineno, padrig_event_t *ev, char *e
             return false;
         }
         ev->type = PADRIG_EVENT_TRIGGER;
-        ev->trigger = (uint8_t)round(value);
+        /* Half away from zero from the exact fractional part (see gamepad.c). */
+        long tv = (long)value;
+        if (value - (double)tv >= 0.5) ++tv;
+        ev->trigger = (uint8_t)tv;
     } else if (strcmp(op, "stick") == 0) {
         char stick[16];
         if (!get_string(line, "stick", stick, sizeof(stick))) {
