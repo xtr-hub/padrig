@@ -400,10 +400,29 @@ class PadrigBindingTests(unittest.TestCase):
         )
         pyclient = padrig.Padrig(sys.executable)
         t0 = time.monotonic()
-        with self.assertRaises(padrig.PadrigTimeoutError):
+        with self.assertRaises(padrig.PadrigTimeoutError) as ctx:
             pyclient.run(["-c", code], timeout=0.2)
         # deadline 0.2 + grace 0.5 + post-kill grace 0.5 ~ 1.2s; grandchild holds 3s.
         self.assertLess(time.monotonic() - t0, 2.5)
+        # The SIGKILL'd child must be reaped: returncode is -9, not an unreaped None.
+        self.assertEqual(ctx.exception.result.returncode, -9)
+
+    def test_timeout_does_not_leak_reader_threads(self):
+        if os.name != "nt":
+            self.skipTest("Windows reader threads only; POSIX communicate uses select")
+        # A grandchild holding the pipe past the deadline must not leave blocked
+        # reader threads accumulating across calls; the fds are closed on timeout.
+        code = (
+            "import subprocess,sys;"
+            "subprocess.Popen([sys.executable,'-c','import time;time.sleep(1)'],"
+            "stdout=sys.stdout,stderr=sys.stderr);"
+            "sys.stdout.write('done\\n');sys.stdout.flush();sys.exit(0)"
+        )
+        pyclient = padrig.Padrig(sys.executable)
+        baseline = threading.active_count()
+        for _ in range(4):
+            pyclient.run(["-c", code], timeout=0.2)
+        self.assertLessEqual(threading.active_count(), baseline + 2)
 
     def test_popen_universal_newlines_alias_rejected(self):
         with self.assertRaises(TypeError):
