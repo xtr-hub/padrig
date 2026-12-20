@@ -185,6 +185,15 @@ static void test_remap(void) {
     CHECK(!padrig_remap_parse(&r, "A=B,B=A,", err, sizeof(err)));
     CHECK(!padrig_remap_parse(&r, "A", err, sizeof(err)));
     CHECK(!padrig_remap_parse(&r, "A==B", err, sizeof(err)));
+    /* Untrusted control names are escaped, not echoed raw into the terminal. */
+    CHECK(!padrig_remap_parse(&r, "A\x1b[31mX=B", err, sizeof(err)));
+    CHECK(strstr(err, "unknown source") != NULL);
+    CHECK(strstr(err, "\\x1b") != NULL);
+    CHECK(strchr(err, '\x1b') == NULL);
+    CHECK(!padrig_remap_parse(&r, "A=B\x1b[31mX", err, sizeof(err)));
+    CHECK(strstr(err, "unknown destination") != NULL);
+    CHECK(strstr(err, "\\x1b") != NULL);
+    CHECK(strchr(err, '\x1b') == NULL);
     /* A failed parse resets to identity. */
     CHECK(r.buttons[PADRIG_BUTTON_A] == PADRIG_BUTTON_A);
     CHECK(r.buttons[PADRIG_BUTTON_B] == PADRIG_BUTTON_B);
@@ -842,6 +851,54 @@ static void test_scenario_errors(void) {
         CHECK(strstr(err, "line too long") != NULL);
         unlink(path);
     }
+    {
+        /* CRLF is a line ending, not content: a CRLF file loads every event on every
+         * platform (binary read + normalize), not just where text mode collapses it. */
+        const char crlf[] = "{\"t\":0,\"op\":\"neutral\"}\r\n{\"t\":1,\"op\":\"press\",\"button\":\"A\"}\r\n";
+        CHECK(make_temp_bytes(crlf, sizeof(crlf) - 1, path, sizeof(path)) == 0);
+        CHECK(padrig_scenario_load(path, &sc, err, sizeof(err)));
+        CHECK(sc.count == 2);
+        padrig_scenario_free(&sc);
+        unlink(path);
+    }
+    {
+        /* A CRLF ending must not shrink the content budget: 4094 content bytes plus
+         * CRLF loads, one content byte past the cap is still rejected. */
+        char big[4096 + 64];
+        const char pre[] = "{\"t\":0,\"op\":\"neutral\",\"note\":\"";
+        size_t plen = strlen(pre);
+        memcpy(big, pre, plen);
+        memset(big + plen, 'A', 4094 - plen - 2);
+        memcpy(big + 4094 - 2, "\"}", 2);
+        big[4094] = '\r'; big[4095] = '\n';
+        CHECK(make_temp_bytes(big, 4096, path, sizeof(path)) == 0);
+        CHECK(padrig_scenario_load(path, &sc, err, sizeof(err)));
+        CHECK(sc.count == 1);
+        padrig_scenario_free(&sc);
+        unlink(path);
+        big[4094] = 'A'; big[4095] = '\r'; big[4096] = '\n';
+        CHECK(make_temp_bytes(big, 4097, path, sizeof(path)) == 0);
+        CHECK(!padrig_scenario_load(path, &sc, err, sizeof(err)));
+        CHECK(strstr(err, "line too long") != NULL);
+        unlink(path);
+    }
+    {
+        /* A stray 0x1A is a control byte, not EOF: binary mode must not silently drop
+         * the rest of the file the way Windows text mode used to truncate it. */
+        const char sub[] = "{\"t\":0,\"op\":\"neutral\"}\n\x1a{\"t\":1,\"op\":\"press\",\"button\":\"A\"}\n";
+        CHECK(make_temp_bytes(sub, sizeof(sub) - 1, path, sizeof(path)) == 0);
+        CHECK(!padrig_scenario_load(path, &sc, err, sizeof(err)));
+        CHECK(strstr(err, "line 2") != NULL);
+        unlink(path);
+    }
+    {
+        /* A malformed UTF-8 path fails closed with a real diagnostic, not errno 0
+         * ("No error"). Raw 0xFF never survives wmain, so call the loader directly. */
+        char badpath[] = {'a', (char)0xff, '.', 'j', 's', 'o', 'n', 'l', '\0'};
+        CHECK(!padrig_scenario_load(badpath, &sc, err, sizeof(err)));
+        CHECK(strstr(err, "cannot open") != NULL);
+        CHECK(strstr(err, "No error") == NULL);
+    }
 }
 
 static void test_scenario_apply(void) {
@@ -1216,6 +1273,14 @@ static void test_inject_peer_close(void) {
         CHECK(peer != PADRIG_SOCKET_INVALID);
     }
     if (b && peer != PADRIG_SOCKET_INVALID) {
+        /* Bound the peer read like test_inject_loopback so a regression cannot hang
+         * the suite on a blocking recv. */
+#ifdef _WIN32
+        DWORD tv = 3000;
+#else
+        struct timeval tv = {3, 0};
+#endif
+        CHECK(setsockopt(peer, SOL_SOCKET, SO_RCVTIMEO, (const char *)&tv, (socklen_t)sizeof(tv)) == 0);
         padrig_device_t dev;
         padrig_device_init(&dev, 0);
         padrig_device_connect(&dev, true);
