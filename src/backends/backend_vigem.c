@@ -120,6 +120,7 @@ static HANDLE vigem_open_bus(char *err, size_t errcap) {
     }
     HANDLE bus = INVALID_HANDLE_VALUE;
     int saw_interface = 0;
+    DWORD open_err = 0;
     SP_DEVICE_INTERFACE_DATA ifdata;
     memset(&ifdata, 0, sizeof(ifdata));
     ifdata.cbSize = sizeof(ifdata);
@@ -143,10 +144,11 @@ static HANDLE vigem_open_bus(char *err, size_t errcap) {
                           FILE_ATTRIBUTE_NORMAL | FILE_FLAG_NO_BUFFERING |
                           FILE_FLAG_WRITE_THROUGH | FILE_FLAG_OVERLAPPED,
                           NULL);
+        /* Capture here: the next enumeration call resets the error to 259. */
+        if (bus == INVALID_HANDLE_VALUE) open_err = GetLastError();
         free(detail);
         if (bus != INVALID_HANDLE_VALUE) break;
     }
-    DWORD open_err = GetLastError();
     SetupDiDestroyDeviceInfoList(set);
     if (bus == INVALID_HANDLE_VALUE) {
         /* No interfaces means the driver is absent; an interface we could not
