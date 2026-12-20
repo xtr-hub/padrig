@@ -33,13 +33,20 @@ static inline int padrig_socket_error(void) {
 }
 
 static inline const char *padrig_socket_strerror(int code, char *buf, size_t cap) {
-    DWORD n = FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
-                             NULL, (DWORD)code, 0, buf, (DWORD)cap, NULL);
+    /* FormatMessageA yields the ANSI code page (GBK on Chinese Windows), which
+     * mojibakes on a UTF-8 terminal; take the wide message and convert to UTF-8. */
+    wchar_t wbuf[128];
+    DWORD n = FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+                             NULL, (DWORD)code, 0, wbuf,
+                             (DWORD)(sizeof(wbuf) / sizeof(wbuf[0])), NULL);
     if (n == 0) {
         snprintf(buf, cap, "winsock error %d", code);
-    } else {
-        while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r')) buf[--n] = '\0';
+        return buf;
     }
+    while (n > 0 && (wbuf[n - 1] == L'\n' || wbuf[n - 1] == L'\r')) --n;
+    wbuf[n] = L'\0';
+    if (WideCharToMultiByte(CP_UTF8, 0, wbuf, -1, buf, (int)cap, NULL, NULL) == 0)
+        snprintf(buf, cap, "winsock error %d", code);
     return buf;
 }
 
