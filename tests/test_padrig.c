@@ -16,8 +16,8 @@
 #include <io.h>
 #define unlink _unlink
 #define close _close
-/* No /tmp on Windows; tests run from the repo root and clean up after themselves. */
-#define PADRIG_TEST_TMP ""
+/* No /tmp on Windows; keep temp files in build/ (gitignored, always present). */
+#define PADRIG_TEST_TMP "build/"
 #else
 #include <unistd.h>
 #define PADRIG_TEST_TMP "/tmp/"
@@ -524,7 +524,7 @@ static void test_scenario_errors(void) {
     padrig_scenario_free(&sc);
     unlink(path);
 
-    CHECK(!padrig_scenario_load("/tmp/padrig_definitely_missing_scenario.jsonl", &sc, err, sizeof(err)));
+    CHECK(!padrig_scenario_load("padrig_definitely_missing_scenario.jsonl", &sc, err, sizeof(err)));
     CHECK(strstr(err, "cannot open") != NULL);
 }
 
@@ -610,7 +610,7 @@ static void test_backends(void) {
     CHECK(padrig_backend_open("udp", err, sizeof(err)) == NULL);
     CHECK(padrig_backend_open("udp:127.0.0.1", err, sizeof(err)) == NULL);
     CHECK(padrig_backend_open("inject", err, sizeof(err)) == NULL);
-    CHECK(padrig_backend_open("inject:/tmp/padrig_no_such_socket.sock", err, sizeof(err)) == NULL);
+    CHECK(padrig_backend_open("inject:padrig_no_such_socket.sock", err, sizeof(err)) == NULL);
     CHECK(strstr(err, "cannot connect") != NULL);
     CHECK(padrig_backend_open("iohid:unexpected", err, sizeof(err)) == NULL);
     CHECK(strstr(err, "takes no argument") != NULL);
@@ -858,6 +858,7 @@ static void test_ojd_config_errors(void) {
     CHECK(padrig_backend_open("ojd", err, sizeof(err)) == NULL);
     CHECK(strstr(err, "only available on macOS") != NULL);
     CHECK(padrig_backend_open("ojd:generic", err, sizeof(err)) == NULL);
+    CHECK(strstr(err, "only available on macOS") != NULL);
     char detail[512];
     CHECK(padrig_ojd_probe(detail, sizeof(detail)) == -1);
     CHECK(strstr(detail, "only available on macOS") != NULL);
