@@ -78,7 +78,7 @@ padrig_backend_t *padrig_backend_dump_open(const char *path, char *err, size_t e
         ctx->fp = stdout;
         ctx->owns = 0;
     } else {
-        ctx->fp = fopen(path, "w");
+        ctx->fp = fopen(path, "wb");
         if (!ctx->fp) {
             if (err && errcap)
                 snprintf(err, errcap, "dump: cannot open \"%s\": %s", path, strerror(errno));
