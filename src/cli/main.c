@@ -86,7 +86,7 @@ static void usage(FILE *out) {
         "  jsonl[:path]       wire JSON lines (default stdout)\n"
         "  udp:host:port      wire JSON datagrams over UDP\n"
         "  inject:/path       wire JSON lines to a UNIX stream socket\n"
-        "  ojd[:profile]      macOS virtual gamepad via OpenJoystickDriver endpoint\n"
+        "  ojd[:profile]      virtual gamepad via OpenJoystickDriver endpoint (macOS/Linux)\n"
         "  vigem              virtual Xbox 360 pad via ViGEmBus (Windows)\n"
         "  iohid              experimental virtual HID gamepad (macOS, entitlement required)\n"
         "  null               discard events\n",
@@ -205,8 +205,15 @@ static char *read_remap_file(const char *path, char *err, size_t errcap) {
     char *line = NULL;
     size_t linecap = 0;
     int failed = 0;
+    const char *fail_msg = "cannot read %s";
     errno = 0;
-    while (getline(&line, &linecap, fp) >= 0) {
+    long nread;
+    while ((nread = getline(&line, &linecap, fp)) >= 0) {
+        if (memchr(line, '\0', (size_t)nread) != NULL) {
+            failed = 1;
+            fail_msg = "embedded NUL byte in %s";
+            break;
+        }
         char *hash = strchr(line, '#');
         if (hash) *hash = '\0';
         char *s = line;
@@ -234,7 +241,7 @@ static char *read_remap_file(const char *path, char *err, size_t errcap) {
     fclose(fp);
     if (failed) {
         free(buf);
-        snprintf(err, errcap, "cannot read %s", path);
+        snprintf(err, errcap, fail_msg, path);
         return NULL;
     }
     return buf;
