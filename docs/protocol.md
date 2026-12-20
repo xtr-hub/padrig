@@ -52,7 +52,7 @@ endings and an omitted final newline. See
 Stick inputs are unit floats in -1.0 to 1.0. They are converted by
 `padrig_axis_from_unit()`: clamp first, then multiply negatives by 32768 and
 non-negatives by 32767, round half away from zero, and clamp to `int16_t`.
-Triggers accept numbers in 0 to 255, rounded to the nearest integer.
+Triggers accept numbers in 0 to 255, rounded half away from zero to an integer.
 
 See [`integrations/remote-play-json.md`](integrations/remote-play-json.md) for a
 generic XInput-style remote-play control-channel mapping.
