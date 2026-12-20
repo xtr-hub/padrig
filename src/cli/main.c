@@ -213,11 +213,22 @@ static char *read_remap_file(const char *path, char *err, size_t errcap) {
     const char *fail_msg = "cannot read";
     errno = 0;
     long nread;
+    int lineno = 0;
     while ((nread = getline(&line, &linecap, fp)) >= 0) {
+        ++lineno;
         if (memchr(line, '\0', (size_t)nread) != NULL) {
             failed = 1;
             fail_msg = "embedded NUL byte in";
             break;
+        }
+        /* A UTF-8 BOM (Windows Notepad/PowerShell) is encoding, not content; strip
+         * it on line 1 so a BOM-prefixed remap file parses like a scenario does. */
+        if (lineno == 1 && nread >= 3 &&
+            (unsigned char)line[0] == 0xEF && (unsigned char)line[1] == 0xBB &&
+            (unsigned char)line[2] == 0xBF) {
+            memmove(line, line + 3, (size_t)nread - 3);
+            nread -= 3;
+            line[nread] = '\0';
         }
         char *hash = strchr(line, '#');
         if (hash) *hash = '\0';
