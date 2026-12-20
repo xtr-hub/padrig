@@ -146,6 +146,7 @@ static HANDLE vigem_open_bus(char *err, size_t errcap) {
         free(detail);
         if (bus != INVALID_HANDLE_VALUE) break;
     }
+    DWORD open_err = GetLastError();
     SetupDiDestroyDeviceInfoList(set);
     if (bus == INVALID_HANDLE_VALUE) {
         /* No interfaces means the driver is absent; an interface we could not
@@ -153,7 +154,8 @@ static HANDLE vigem_open_bus(char *err, size_t errcap) {
         if (!saw_interface)
             set_err(err, errcap, "vigem: ViGEmBus not found (install the ViGEmBus driver)");
         else
-            set_err(err, errcap, "vigem: cannot open the ViGEmBus device");
+            set_err(err, errcap, "vigem: cannot open the ViGEmBus device (win32 error %lu)",
+                    open_err);
         return INVALID_HANDLE_VALUE;
     }
 
@@ -186,11 +188,11 @@ static int vigem_plugin(vigem_ctx_t *ctx, char *err, size_t errcap) {
         plugin.ProductId = 0x028E;
         if (vigem_ioctl(ctx->bus, IOCTL_VIGEM_PLUGIN_TARGET, &plugin,
                         (DWORD)sizeof(plugin)) != 0) {
+            DWORD plugin_err = GetLastError();
             /* 87 means another handle owns the serial; try the next slot.
              * Anything else is a bus problem, not a slot conflict. */
-            if (GetLastError() == ERROR_INVALID_PARAMETER) continue;
-            set_err(err, errcap, "vigem: plugin failed (win32 error %lu)",
-                    GetLastError());
+            if (plugin_err == ERROR_INVALID_PARAMETER) continue;
+            set_err(err, errcap, "vigem: plugin failed (win32 error %lu)", plugin_err);
             return -1;
         }
 
@@ -234,7 +236,10 @@ static int vigem_unplug(vigem_ctx_t *ctx) {
     unplug.SerialNo = ctx->serial;
     if (vigem_ioctl(ctx->bus, IOCTL_VIGEM_UNPLUG_TARGET, &unplug,
                     (DWORD)sizeof(unplug)) != 0) {
-        return -1;
+        /* Pre-1.17 drivers end unplug with the child list's terminal
+         * STATUS_NO_MORE_ENTRIES (259) even on success; the target is gone
+         * either way. Modern drivers return success, so 259 never lands here. */
+        if (GetLastError() != ERROR_NO_MORE_ITEMS) return -1;
     }
     ctx->plugged = 0;
     return 0;
@@ -256,16 +261,17 @@ static int vigem_submit(vigem_ctx_t *ctx, const padrig_device_t *device) {
     /* The bus only takes a report while xusb.sys has an interrupt read
      * pending; back-to-back updates briefly find none (win32 error 259).
      * Reports are full state, so wait for the next read rather than drop one. */
+    DWORD submit_err = 0;
     for (int tries = 0; tries < 100; tries++) {
         if (vigem_ioctl(ctx->bus, IOCTL_XUSB_SUBMIT_REPORT, &submit,
                         (DWORD)sizeof(submit)) == 0) {
             return 0;
         }
-        if (GetLastError() != ERROR_NO_MORE_ITEMS) break;
+        submit_err = GetLastError();
+        if (submit_err != ERROR_NO_MORE_ITEMS) break;
         Sleep(1);
     }
-    fprintf(stderr, "vigem: submit report failed (win32 error %lu)\n",
-            GetLastError());
+    fprintf(stderr, "vigem: submit report failed (win32 error %lu)\n", submit_err);
     return -1;
 }
 
