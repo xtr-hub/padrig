@@ -83,6 +83,35 @@ static const char *find_key(const char *line, const char *key) {
     return NULL;
 }
 
+/* strtod is lax (hex 0x10, leading +, .5, 5., leading zeros 01); the scenario
+ * format is JSON, so reject any token that is not a JSON number. p has no leading
+ * whitespace (find_key skips it) and end is strtod's stop, so [p,end) is the token. */
+static bool json_number_token(const char *p, const char *end) {
+    if (p == end) return false;
+    if (*p == '-') ++p;
+    if (p == end) return false;
+    if (*p == '0') {
+        ++p;
+        if (p != end && *p >= '0' && *p <= '9') return false; /* no leading zeros */
+    } else if (*p >= '1' && *p <= '9') {
+        while (p != end && *p >= '0' && *p <= '9') ++p;
+    } else {
+        return false;
+    }
+    if (p != end && *p == '.') {
+        ++p;
+        if (p == end || *p < '0' || *p > '9') return false;
+        while (p != end && *p >= '0' && *p <= '9') ++p;
+    }
+    if (p != end && (*p == 'e' || *p == 'E')) {
+        ++p;
+        if (p != end && (*p == '+' || *p == '-')) ++p;
+        if (p == end || *p < '0' || *p > '9') return false;
+        while (p != end && *p >= '0' && *p <= '9') ++p;
+    }
+    return p == end;
+}
+
 /* Returns 1 for a finite number, 0 if the key is absent, -1 if invalid. */
 static int get_number(const char *line, const char *key, double *out) {
     const char *p = find_key(line, key);
@@ -97,6 +126,7 @@ static int get_number(const char *line, const char *key, double *out) {
     /* Reject subnormals uniformly: glibc/musl flag ERANGE for them but mingw does
      * not, so without this the same file validates differently per platform. */
     if (v != 0.0 && fabs(v) < DBL_MIN) return -1;
+    if (!json_number_token(p, end)) return -1;
     if (*end && !isspace((unsigned char)*end) && *end != ',' && *end != '}') return -1;
     *out = v;
     return 1;
@@ -356,7 +386,9 @@ bool padrig_scenario_load(const char *path, padrig_scenario_t *out, char *err, s
         return false;
     }
 
-    char line[PADRIG_LINE_MAX];
+    /* +3 leaves room for a UTF-8 BOM on top of the content cap, so a BOM file
+     * gets the same line budget as one without. */
+    char line[PADRIG_LINE_MAX + 3];
     int lineno = 0;
     double last_time = -1.0;
     for (;;) {
@@ -386,9 +418,14 @@ bool padrig_scenario_load(const char *path, padrig_scenario_t *out, char *err, s
             padrig_scenario_free(out);
             return false;
         }
-        if (len + 1 == sizeof(line) && line[len - 1] != '\n') {
+        /* Cap the content, not the raw bytes: the BOM stripped above is encoding
+         * and must not shrink the budget. A buffer-full line with no newline has
+         * content past the cap too, so over-length BOM lines report "line too
+         * long" instead of being truncated into "unterminated JSON". */
+        size_t content_len = (len > 0 && line[len - 1] == '\n') ? len - 1 : len;
+        if (content_len > PADRIG_LINE_MAX - 2) {
             set_error(err, errcap, "line %d: line too long (max %zu bytes)",
-                      lineno, sizeof(line) - 2);
+                      lineno, (size_t)(PADRIG_LINE_MAX - 2));
             fclose(fp);
             padrig_scenario_free(out);
             return false;
@@ -487,10 +524,17 @@ static int fmt_g(char *buf, size_t cap, double v) {
     return ret;
 }
 
+/* Nonzero subnormals are rejected by get_number; format must agree so anything
+ * it emits re-parses (closes the library-API format->load round trip). */
+static bool number_is_subnormal(double v) {
+    return v != 0.0 && fabs(v) < DBL_MIN;
+}
+
 int padrig_event_format_json(const padrig_event_t *event, char *buf, size_t cap) {
     if (!event || !buf || cap == 0) return -1;
     buf[0] = '\0';
-    if (!isfinite(event->time_s) || event->time_s < 0.0) return -1;
+    if (!isfinite(event->time_s) || event->time_s < 0.0 ||
+        number_is_subnormal(event->time_s)) return -1;
     if (event->index < 0 || event->index > 3) return -1;
     char t[32];
     if (fmt_g(t, sizeof(t), event->time_s) < 0) return -1;
@@ -526,7 +570,8 @@ int padrig_event_format_json(const padrig_event_t *event, char *buf, size_t cap)
             break;
         case PADRIG_EVENT_STICK: {
             if (!isfinite(event->x) || !isfinite(event->y) ||
-                event->x < -1.0 || event->x > 1.0 || event->y < -1.0 || event->y > 1.0) {
+                event->x < -1.0 || event->x > 1.0 || event->y < -1.0 || event->y > 1.0 ||
+                number_is_subnormal(event->x) || number_is_subnormal(event->y)) {
                 return -1;
             }
             char x[32], y[32];
