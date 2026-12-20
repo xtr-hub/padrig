@@ -94,7 +94,10 @@ void padrig_remap_init(padrig_remap_t *remap) {
 }
 
 bool padrig_remap_parse(padrig_remap_t *remap, const char *spec, char *err, size_t errcap) {
-    if (!remap) return false;
+    if (!remap) {
+        set_error(err, errcap, "invalid argument");
+        return false;
+    }
     padrig_remap_init(remap);
     if (!spec || !*spec) {
         set_error(err, errcap, "empty remap specification");
