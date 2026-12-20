@@ -103,7 +103,7 @@ test('invalid mapping raises PadrigError with exit 2', () => {
 test('expect matches golden and reports mismatch', () => {
   const ok = padrig.expect(gate, golden, { quiet: false });
   assert.equal(ok.status, 0);
-  assert.match(ok.stdout, /ok: 38 wire lines match/);
+  assert.match(ok.stdout, /ok: 42 wire lines match/);
 
   const target = path.join(tmpdir, 'press_a.golden.jsonl');
   const updated = padrig.expect(scenario, target, { update: true });

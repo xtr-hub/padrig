@@ -1,5 +1,6 @@
 # Gate-matrix scenario: deterministic sequence that exercises every mapped button
-# (including all four D-pad directions), both triggers, and both sticks in all four directions.
+# (each D-pad direction pressed and released on its own), both triggers, and both
+# sticks in all four directions.
 {"t":0.000,"op":"connect","index":0}
 {"t":0.050,"op":"neutral"}
 {"t":0.100,"op":"press","button":"A"}
@@ -16,25 +17,29 @@
 {"t":0.650,"op":"button","button":"BACK","pressed":true}
 {"t":0.700,"op":"neutral"}
 {"t":0.750,"op":"press","button":"DPAD_UP"}
-{"t":0.775,"op":"press","button":"DPAD_RIGHT"}
-{"t":0.800,"op":"press","button":"DPAD_DOWN"}
-{"t":0.825,"op":"press","button":"DPAD_LEFT"}
-{"t":0.850,"op":"neutral"}
-{"t":0.900,"op":"button","button":"L3","pressed":true}
-{"t":0.950,"op":"button","button":"R3","pressed":true}
-{"t":1.000,"op":"button","button":"GUIDE","pressed":true}
-{"t":1.050,"op":"neutral"}
-{"t":1.100,"op":"trigger","axis":"LT","value":128}
-{"t":1.150,"op":"trigger","axis":"LT","value":255}
-{"t":1.200,"op":"trigger","axis":"RT","value":64}
-{"t":1.250,"op":"trigger","axis":"RT","value":0}
-{"t":1.300,"op":"stick","stick":"left","x":0.0,"y":1.0}
-{"t":1.350,"op":"stick","stick":"left","x":0.0,"y":-1.0}
-{"t":1.400,"op":"stick","stick":"left","x":-1.0,"y":0.0}
-{"t":1.450,"op":"stick","stick":"left","x":1.0,"y":0.0}
-{"t":1.500,"op":"stick","stick":"right","x":0.0,"y":1.0}
-{"t":1.550,"op":"stick","stick":"right","x":0.0,"y":-1.0}
-{"t":1.600,"op":"stick","stick":"right","x":-1.0,"y":0.0}
-{"t":1.650,"op":"stick","stick":"right","x":1.0,"y":0.0}
-{"t":1.700,"op":"neutral"}
-{"t":1.800,"op":"disconnect","index":0}
+{"t":0.775,"op":"release","button":"DPAD_UP"}
+{"t":0.800,"op":"press","button":"DPAD_RIGHT"}
+{"t":0.825,"op":"release","button":"DPAD_RIGHT"}
+{"t":0.850,"op":"press","button":"DPAD_DOWN"}
+{"t":0.875,"op":"release","button":"DPAD_DOWN"}
+{"t":0.900,"op":"press","button":"DPAD_LEFT"}
+{"t":0.925,"op":"release","button":"DPAD_LEFT"}
+{"t":0.950,"op":"neutral"}
+{"t":1.000,"op":"button","button":"L3","pressed":true}
+{"t":1.050,"op":"button","button":"R3","pressed":true}
+{"t":1.100,"op":"button","button":"GUIDE","pressed":true}
+{"t":1.150,"op":"neutral"}
+{"t":1.200,"op":"trigger","axis":"LT","value":128}
+{"t":1.250,"op":"trigger","axis":"LT","value":255}
+{"t":1.300,"op":"trigger","axis":"RT","value":64}
+{"t":1.350,"op":"trigger","axis":"RT","value":0}
+{"t":1.400,"op":"stick","stick":"left","x":0.0,"y":1.0}
+{"t":1.450,"op":"stick","stick":"left","x":0.0,"y":-1.0}
+{"t":1.500,"op":"stick","stick":"left","x":-1.0,"y":0.0}
+{"t":1.550,"op":"stick","stick":"left","x":1.0,"y":0.0}
+{"t":1.600,"op":"stick","stick":"right","x":0.0,"y":1.0}
+{"t":1.650,"op":"stick","stick":"right","x":0.0,"y":-1.0}
+{"t":1.700,"op":"stick","stick":"right","x":-1.0,"y":0.0}
+{"t":1.750,"op":"stick","stick":"right","x":1.0,"y":0.0}
+{"t":1.800,"op":"neutral"}
+{"t":1.900,"op":"disconnect","index":0}

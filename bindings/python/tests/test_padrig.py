@@ -110,7 +110,7 @@ class PadrigBindingTests(unittest.TestCase):
             quiet=False,
         )
         self.assertEqual(ok.returncode, 0)
-        self.assertIn("ok: 38 wire lines match", ok.stdout)
+        self.assertIn("ok: 42 wire lines match", ok.stdout)
 
         target = self.tmpdir / "press_a.golden.jsonl"
         updated = CLIENT.expect(
