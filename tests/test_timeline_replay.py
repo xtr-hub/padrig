@@ -109,6 +109,40 @@ class ScenarioParityTests(unittest.TestCase):
         out = tr.flatten(events)
         self.assertEqual([o["at_ms"] for o in out], [0, 1])
 
+    def test_escaped_key_decoy_does_not_shadow(self):
+        # C matches raw key bytes, so an escaped spelling is a distinct key and
+        # must not win over (or shadow) the literal key on either side of it.
+        for line in (
+            '{"t":0,"op":"press","but\\u0074on":"A","button":"B"}\n',
+            '{"t":0,"op":"press","button":"B","but\\u0074on":"A"}\n',
+        ):
+            events = self._load(line)
+            key = [o for o in tr.flatten(events) if o["op"] == "key"][0]
+            self.assertEqual(key["button"], "B", line)
+
+    def test_huge_int_rejected_cleanly(self):
+        # float() on a huge int overflows; reject cleanly, never raise OverflowError.
+        for tmpl in ('{"t":0,"op":"connect","index":%d}\n', '{"t":%d,"op":"neutral"}\n'):
+            with self.assertRaises(SystemExit):
+                self._load(tmpl % (10 ** 400))
+
+    def test_underflow_value_rejected(self):
+        # C strtod flags ERANGE when a nonzero literal underflows to zero.
+        with self.assertRaises(SystemExit):
+            self._load('{"t":0,"op":"trigger","axis":"RT","value":1e-400}\n')
+
+    def test_bom_file_accepted(self):
+        p = self.tmpdir / "bom.jsonl"
+        p.write_bytes(b"\xef\xbb\xbf" + b'{"t":0,"op":"neutral"}\n')
+        events = _quiet(tr.load_scenario, str(p))
+        self.assertEqual(len(events), 1)
+
+    def test_nonfinite_speed_rejected(self):
+        events = [(1, 0.0, "neutral", {"t": 0, "op": "neutral"})]
+        for speed in (float("nan"), float("inf"), 0, -1):
+            with self.assertRaises(SystemExit):
+                _quiet(tr.flatten, events, 0.0, speed)
+
 
 if __name__ == "__main__":
     unittest.main()
