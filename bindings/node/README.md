@@ -2,8 +2,8 @@
 
 CommonJS wrapper around the padrig CLI with TypeScript declarations in
 `index.d.ts`. It launches the executable with `shell: false` and requires Node
-18.8 or newer. Tests run on macOS and Linux with Node's built-in `node:test`
-runner.
+18.8 or newer. Tests run on macOS, Linux, and Windows with Node's built-in
+`node:test` runner.
 
 ## Install
 

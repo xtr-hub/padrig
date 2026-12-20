@@ -1,8 +1,8 @@
 # padrig Python binding
 
 Python wrapper around the padrig CLI for tests and automation scripts. It is
-pure Python, passes arguments to the executable as a list, and runs on macOS
-and Linux. The tests use `unittest`.
+pure Python, passes arguments to the executable as a list, and runs on macOS,
+Linux, and Windows. The tests use `unittest`.
 
 ## Install
 

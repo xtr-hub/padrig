@@ -10,6 +10,7 @@ Backends are selected with `--backend SPEC`. `padrig backends` prints the regist
 | `udp` | `udp:host:port` or `udp:[ipv6]:port` | wire JSON datagrams | resolves host with `getaddrinfo`; connects a UDP socket |
 | `inject` | `inject:/path`, alias `inject:unix:/path` | wire JSON lines | connects an `AF_UNIX` `SOCK_STREAM` socket; writes `\n`-terminated objects |
 | `ojd` | `ojd[:profile]` | macOS virtual gamepad | talks to a running OpenJoystickDriver endpoint; real `IOHIDResource`/GameController device |
+| `vigem` | `vigem` | Windows virtual gamepad | virtual Xbox 360 pad through the ViGEmBus driver; fails at open on other platforms |
 | `iohid` | `iohid` | HID input reports | experimental direct `IOHIDUserDevice`; requires the restricted `com.apple.developer.hid.virtual.device` entitlement; fails at open otherwise |
 
 ## Failure behaviour
@@ -33,9 +34,9 @@ to an already-bound socket.
 ```
 
 Constraints: the path must fit in `sockaddr_un.sun_path`, which allows 103
-bytes on macOS and 107 on Linux. The listener must already be bound and
-listening, and writes are synchronous and blocking, so the peer should read
-promptly.
+bytes on macOS, 107 on Linux, and 108 on Windows (Winsock `AF_UNIX`, Windows
+10 1803 or later). The listener must already be bound and listening, and
+writes are synchronous and blocking, so the peer should read promptly.
 
 ## udp
 
@@ -171,6 +172,52 @@ directly to the endpoint.
   endpoint probe, and token non-leakage.
 - On Linux the library and tests need C99 and pthreads; macOS also links IOKit
   and CoreFoundation for the iohid backend.
+
+## vigem: virtual Xbox 360 pad on Windows
+
+vigem publishes a real virtual Xbox 360 Controller (USB 045E:028E) through the
+[ViGEmBus](https://github.com/nefarius/ViGEmBus) driver. It sends the bus
+IOCTLs directly, so no ViGEmClient.dll or other runtime is needed. The pad
+shows up in XInput slots, GameController-style monitors, and games.
+
+### Prerequisites
+
+Install the ViGEmBus driver once (administrator rights). `padrig doctor`
+reports `vigem bus : ViGEmBus ready` when the bus answers; without the driver
+the backend fails at open with `vigem: ViGEmBus not found`.
+
+### Usage
+
+```sh
+./build/padrig play --scenario examples/demo.jsonl --backend vigem --realtime
+./build/padrig play --scenario examples/gate_matrix.jsonl --backend vigem --realtime --repeat 3
+./build/padrig play --scenario examples/gate_matrix.jsonl --backend vigem --realtime --loop
+```
+
+Playback semantics:
+
+- `connect` plugs a target into the bus. Slots are owned per bus handle, so
+  padrig scans serial numbers until a free one plugs in; another app's virtual
+  pad simply occupies an earlier slot. It then waits for the device to become
+  ready and submits the initial state.
+- Each state update submits one full XUSB report. The wire state maps 1:1,
+  Y up included, so no axis conversion happens here.
+- The bus only accepts a report while xusb.sys has an interrupt read pending.
+  Back-to-back updates briefly find none pending and the driver answers with
+  win32 error 259; padrig waits for the next read and resubmits rather than
+  drop a state. Other submit errors stop playback.
+- `disconnect`, exit, or Ctrl-C of `--loop` unplugs the target and the pad
+  disappears from XInput. Closing the bus handle also cleans up any target
+  left plugged, so a crashed run does not leak a virtual pad.
+
+### Tests and limitations
+
+- Windows only; other platforms get `vigem backend is only available on
+  Windows (ViGEmBus)` at open. The registry still lists it everywhere.
+- CI compiles the backend but runners have no ViGEmBus driver, so real-device
+  playback is verified manually: play a scenario and watch `XInputGetState`
+  for the expected buttons, triggers, and stick values, then confirm the pad
+  is gone after disconnect. See [verification.md](verification.md).
 
 ## iohid: experimental macOS backend
 

@@ -1,10 +1,11 @@
 # Verification playbook
 
 padrig verifies a scenario at three levels: the state machine, the wire
-protocol, and a real virtual Xbox-style gamepad through macOS GameController.
+protocol, and a real virtual gamepad (macOS GameController or Windows XInput).
 
 After running `make`, sections 1 and 2 work on any machine. Sections 3 and 4
-need macOS with OpenJoystickDriver; section 4 also needs a remote-play host.
+need a virtual-device backend: macOS with OpenJoystickDriver, or Windows with
+the ViGEmBus driver. Section 4 also needs a remote-play host.
 
 ## 1. Scenario and state machine
 
@@ -61,7 +62,9 @@ against the expected file line by line. It works with `--remap` and
 On mismatch it prints the first differing line with expected and actual values
 and exits 1. CRLF line endings and a missing final newline are accepted.
 
-## 3. Real virtual gamepad on macOS with OJD
+## 3. Real virtual gamepad
+
+### macOS with OJD
 
 With OpenJoystickDriver running and a token configured (`PADRIG_OJD_TOKEN` or
 `PADRIG_OJD_TOKEN_FILE`), padrig publishes a real Xbox Wireless Controller to
@@ -94,6 +97,27 @@ scenario, backend, OJD handshake, and macOS virtual-device path are working; a
 remaining failure is downstream of the virtual device. If it does not appear,
 check the token, endpoint socket, and OJD permissions first.
 
+### Windows with vigem
+
+With the ViGEmBus driver installed, padrig publishes a virtual Xbox 360
+Controller to XInput. `padrig doctor` reports `vigem bus : ViGEmBus ready`
+before you play.
+
+```sh
+./build/padrig doctor
+./build/padrig play --scenario examples/demo.jsonl --backend vigem --realtime
+./build/padrig play --scenario examples/gate_matrix.jsonl --backend vigem \
+  --realtime --repeat 3
+```
+
+Watch a controller monitor or poll `XInputGetState` while the scenario runs:
+the pad appears in a free XInput slot, reports the expected buttons, triggers,
+and stick values, and disappears after disconnect. Slow playback with
+`--speed 0.1` to catch individual states. If the pad does not appear, check
+the driver installation and `padrig doctor` first; if states are missing,
+compare against the jsonl trace of the same scenario to separate backend
+issues from scenario issues.
+
 ## 4. Full remote-play chain
 
 To verify forwarding from this machine through a remote-play client to a host:
@@ -108,6 +132,8 @@ To verify forwarding from this machine through a remote-play client to a host:
    ./build/padrig play --scenario examples/gate_matrix.jsonl --backend ojd \
      --realtime --repeat 3
    ```
+
+   On a Windows source machine, use `--backend vigem` instead.
 
 3. On the host, watch the gamepad monitor or input diagnostic while the matrix
    cycles. Compare what arrives against the expected gate sequence.
@@ -134,5 +160,5 @@ verify the resulting virtual gamepad.
 
 See also: [remapping.md](remapping.md), [backends.md](backends.md),
 [protocol.md](protocol.md), [library.md](library.md), [linux.md](linux.md),
-[security.md](security.md), and
+[windows.md](windows.md), [security.md](security.md), and
 [integrations/remote-play-json.md](integrations/remote-play-json.md).

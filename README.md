@@ -1,10 +1,10 @@
-# padrig - Virtual Gamepad Lab for macOS and Linux
+# padrig - Virtual Gamepad Lab for macOS, Linux and Windows
 
 padrig is a small, dependency-free C toolkit and command-line tool for
 defining, validating, replaying, and exporting synthetic gamepad input on
-macOS and Linux. A JSONL scenario describes the input sequence; padrig
-replays it as a readable trace, XInput-style JSON, UDP or UNIX-socket messages,
-or a real virtual Xbox-style gamepad on macOS.
+macOS, Linux, and Windows. A JSONL scenario describes the input sequence;
+padrig replays it as a readable trace, XInput-style JSON, UDP or UNIX-socket
+messages, or a real virtual gamepad on macOS and Windows.
 
 Typical uses include automated tests for games and emulators, protocol
 regression tests for remote-play clients and input bridges, reproducible bug
@@ -14,7 +14,8 @@ end-to-end checks of a virtual device path in CI or on a developer's desk.
 > Status: early-stage and evolving. The state machine, scenario player, core
 > backends, snapshot assertions, and C/Python/Node interfaces are covered by
 > tests. The macOS ojd backend publishes a real virtual gamepad through a
-> running [OpenJoystickDriver](https://openjoystickdriver.net) app. The direct
+> running [OpenJoystickDriver](https://openjoystickdriver.net) app; the Windows
+> vigem backend publishes one through the ViGEmBus driver. The direct
 > iohid backend is experimental and requires Apple's restricted virtual HID
 > entitlement; see [docs/backends.md](docs/backends.md).
 
@@ -22,8 +23,8 @@ end-to-end checks of a virtual device path in CI or on a developer's desk.
 
 padrig is a deterministic synthetic controller-input lab and transport
 adapter. One portable JSONL scenario can be checked as a dry-run trace, fed to a
-wire protocol or socket, or replayed through a real macOS virtual Xbox-style
-gamepad for `GCController` apps and remote-play testing. See
+wire protocol or socket, or replayed through a real virtual gamepad on macOS
+(`GCController` apps) or Windows (XInput) for remote-play testing. See
 [docs/library.md](docs/library.md) for the testing view and
 [docs/verification.md](docs/verification.md) for the layered verification
 process.
@@ -38,11 +39,12 @@ brew install padrig
 ```
 
 Homebrew installs the CLI, static library, headers, and `padrig.pc`. For a
-manual build, you need a C99 compiler and `make` on macOS or Linux.
+manual build, you need a C99 compiler and `make` on macOS or Linux, or an
+MSYS2/MinGW-w64 toolchain on Windows; see [docs/windows.md](docs/windows.md).
 
 ## Quick start
 
-You need a C99 compiler and `make` on macOS or Linux.
+You need a C99 compiler and `make` (MSYS2/MinGW on Windows).
 
 ```sh
 make
@@ -98,6 +100,9 @@ export PADRIG_OJD_TOKEN='ojd_...'   # from: ojd access grant --token padrig --sc
 
 # keep cycling the full gate matrix through the virtual gamepad until Ctrl-C
 ./build/padrig play --scenario examples/gate_matrix.jsonl --backend ojd --realtime --loop
+
+# on Windows, publish a real virtual Xbox 360 pad (requires the ViGEmBus driver)
+./build/padrig play --scenario examples/demo.jsonl --backend vigem --realtime
 ```
 
 `padrig demo --backend dump --quiet` prints:
@@ -215,6 +220,23 @@ with protocol keepalives and removes the virtual gamepad on `disconnect`, exit,
 or an interrupt of `--loop`. `tests/test_ojd_backend.py` talks to a fake
 endpoint.
 
+## Windows virtual gamepad with vigem
+
+On Windows, padrig publishes a real virtual Xbox 360 Controller (USB
+045E:028E) through the [ViGEmBus](https://github.com/nefarius/ViGEmBus) driver.
+It talks to the bus directly, so no ViGEmClient.dll is needed. Install the
+driver once, then:
+
+```sh
+./build/padrig doctor    # reports "vigem bus : ViGEmBus ready"
+./build/padrig play --scenario examples/demo.jsonl --backend vigem --realtime
+```
+
+The pad appears in XInput slots and games; `disconnect`, exit, or Ctrl-C of
+`--loop` unplugs it. Build and setup notes are in
+[docs/windows.md](docs/windows.md), backend details in
+[docs/backends.md](docs/backends.md).
+
 ## Direct HID backend: iohid
 
 ```sh
@@ -228,13 +250,14 @@ profile. The entitlement is separate from Input Monitoring/Accessibility;
 AMFI rejects ad-hoc signing at launch. The backend prints the missing-entitlement
 diagnostic and exits non-zero. See [docs/backends.md](docs/backends.md).
 
-## Platforms: macOS and Linux
+## Platforms
 
-Both platforms share the scenario model, CLI, C library, and bindings. On
-macOS, ojd communicates with OpenJoystickDriver. On Linux, padrig runs as
-an unprivileged userspace process. jsonl, udp, inject, dump, and null work
-everywhere. Build, install, permission, and host-adapter notes are in
-[docs/linux.md](docs/linux.md).
+macOS, Linux, and Windows share the scenario model, CLI, C library, and
+bindings. On macOS, ojd communicates with OpenJoystickDriver; on Windows,
+vigem talks to the ViGEmBus driver. On Linux, padrig runs as an unprivileged
+userspace process. jsonl, udp, inject, dump, and null work everywhere. Build,
+install, permission, and host-adapter notes are in
+[docs/linux.md](docs/linux.md) and [docs/windows.md](docs/windows.md).
 
 ## Security notes
 
@@ -303,6 +326,7 @@ follow the XInput layout. The field order is part of the contract. See
 | `udp` | same wire JSON as UDP datagrams to `udp:host:port`; supports `[ipv6]:port` |
 | `inject` | same wire JSON lines to a UNIX stream socket `inject:/path` |
 | `ojd` | macOS: publish a real virtual Xbox-style gamepad via OpenJoystickDriver |
+| `vigem` | Windows: publish a real virtual Xbox 360 pad via the ViGEmBus driver |
 | `iohid` | experimental direct `IOHIDUserDevice` backend; requires Apple's restricted entitlement |
 
 ## Documentation map
@@ -312,6 +336,8 @@ follow the XInput layout. The field order is part of the contract. See
 - [docs/library.md](docs/library.md): C library, Python and Node bindings, other
   languages, and install or packaging details.
 - [docs/linux.md](docs/linux.md): Linux support, permissions, and CI notes.
+- [docs/windows.md](docs/windows.md): Windows support, MSYS2/MinGW builds, and
+  vigem setup.
 - [docs/security.md](docs/security.md): tokens, subprocess rules, network
   backends, and trust boundaries.
 - [docs/remapping.md](docs/remapping.md): `--remap`, `--remap-file`, and

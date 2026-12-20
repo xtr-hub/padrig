@@ -1,8 +1,8 @@
 # padrig on Linux
 
 Linux is a supported platform for the core, CLI, library, and bindings, and CI
-builds and tests it alongside macOS. Virtual Xbox controller backends are
-macOS-only.
+builds and tests it alongside macOS and Windows. Virtual Xbox controller
+backends live on macOS (ojd) and Windows (vigem).
 
 ## Supported features
 
