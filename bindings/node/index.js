@@ -76,12 +76,19 @@ function checkCwd(cwd) {
 
 function checkOptions(options) {
   // A computed timeout that lands on 0 must not silently disable the bound
-  // (spawnSync treats 0 as "no timeout"); require a positive value instead.
-  if (options.timeout != null && !(options.timeout > 0)) {
-    throw new RangeError('timeout must be a positive number of milliseconds');
+  // (spawnSync treats 0 as "no timeout"); require a positive finite number.
+  // Non-finite values would otherwise clamp to a 1 ms spurious timeout in async.
+  if (
+    options.timeout != null &&
+    (typeof options.timeout !== 'number' || !Number.isFinite(options.timeout) || options.timeout <= 0)
+  ) {
+    throw new RangeError('timeout must be a positive finite number of milliseconds');
   }
-  if (options.maxBuffer != null && !(options.maxBuffer > 0)) {
-    throw new RangeError('maxBuffer must be a positive byte count');
+  if (
+    options.maxBuffer != null &&
+    (typeof options.maxBuffer !== 'number' || !Number.isFinite(options.maxBuffer) || options.maxBuffer <= 0)
+  ) {
+    throw new RangeError('maxBuffer must be a positive finite byte count');
   }
 }
 
@@ -185,22 +192,26 @@ function run(args, options = {}) {
     shell: false,
   });
   if (res.error) {
-    if (res.error.code === 'ENOENT' || res.error.code === 'EACCES') {
+    const code = res.error.code;
+    if (code === 'ENOENT' || code === 'EACCES') {
       throw new PadrigNotFoundError(`cannot execute padrig binary '${binary}': ${res.error.message}`);
     }
-    if (res.error.code === 'ETIMEDOUT') {
-      throw new PadrigTimeoutError(argv, {
-        args: argv, status: res.status, signal: res.signal,
-        stdout: res.stdout || '', stderr: res.stderr || '',
-      }, options.timeout);
-    }
-    if (res.error.code === 'ENOBUFS') {
+    if (code === 'ENOBUFS') {
       throw maxBufferError(argv, {
         args: argv, status: res.status, signal: res.signal,
         stdout: res.stdout || '', stderr: res.stderr || '',
       }, maxBuffer);
     }
-    throw res.error;
+    // spawnSync can report ETIMEDOUT after the CLI already exited cleanly (a
+    // grandchild holding the pipe delays EOF past the deadline). Only an actual
+    // kill (status null) is a timeout; a clean exit falls through to the result.
+    if (code === 'ETIMEDOUT' && res.status === null) {
+      throw new PadrigTimeoutError(argv, {
+        args: argv, status: res.status, signal: res.signal,
+        stdout: res.stdout || '', stderr: res.stderr || '',
+      }, options.timeout);
+    }
+    if (code !== 'ETIMEDOUT') throw res.error;
   }
   const result = {
     args: argv,
@@ -290,6 +301,9 @@ function runAsync(args, options = {}) {
     if (options.timeout != null) {
       timer = setTimeout(() => {
         if (overflow) return; // overflow already caused the kill; keep ENOBUFS
+        // The bound is on the CLI's lifetime, not pipe EOF: a child that already
+        // exited (even if a grandchild still holds the pipe) is not a timeout.
+        if (child.exitCode !== null || child.signalCode !== null) return;
         timedOut = true;
         killGracefully();
       }, options.timeout);

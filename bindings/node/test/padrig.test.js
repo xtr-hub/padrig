@@ -274,3 +274,33 @@ test('run coerces number, boolean and bigint arguments', () => {
   const r = padrig.run(['version', 2, true, 10n], { check: false });
   assert.deepEqual(r.args, ['version', '2', 'true', '10']);
 });
+
+// A child that exits 0 before the deadline is not a timeout even if a detached
+// grandchild keeps the stdout pipe open past it (the bound is on the CLI's life).
+const holdPipe = `
+const {spawn} = require('child_process');
+spawn(process.execPath, ['-e', 'setTimeout(()=>{}, 800)'],
+      {stdio:['ignore','inherit','inherit'], detached:true}).unref();
+process.stdout.write('done\\n');
+process.exit(0);
+`;
+
+test('async clean exit before deadline is not a timeout', async () => {
+  const r = await padrig.runAsync(['-e', holdPipe], { binary: process.execPath, timeout: 200 });
+  assert.equal(r.status, 0);
+  assert.equal(r.stdout, 'done\n');
+});
+
+test('sync clean exit before deadline is not a timeout', () => {
+  const r = padrig.run(['-e', holdPipe], { binary: process.execPath, timeout: 200 });
+  assert.equal(r.status, 0);
+});
+
+test('non-finite and non-number timeout/maxBuffer are rejected', async () => {
+  for (const bad of [NaN, Infinity, -Infinity, '100', true, {}]) {
+    assert.throws(() => padrig.run(['version'], { timeout: bad }), RangeError);
+    await assert.rejects(padrig.runAsync(['version'], { timeout: bad }), RangeError);
+    assert.throws(() => padrig.run(['version'], { maxBuffer: bad }), RangeError);
+    await assert.rejects(padrig.runAsync(['version'], { maxBuffer: bad }), RangeError);
+  }
+});
