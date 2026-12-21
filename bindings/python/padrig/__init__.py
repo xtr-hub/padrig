@@ -127,6 +127,17 @@ def _text(value: Any) -> str:
     return value
 
 
+def _close_streams(proc: subprocess.Popen) -> None:
+    # POSIX communicate() uses select, so close() is instant; free the fds before
+    # GC warns about them. On Windows close() blocks on a reader thread until a
+    # grandchild releases the pipe, so leave those to exit on their own.
+    if os.name == "nt":
+        return
+    for stream in (proc.stdout, proc.stderr):
+        if stream is not None:
+            stream.close()
+
+
 def _option_arg(value: Any) -> str:
     # Mirror the argv coercion (and Node's toArgv): reject containers pre-spawn
     # rather than str()-coercing {} into a CLI argument that fails later.
@@ -270,10 +281,7 @@ class Padrig:
                     stdout=_text(exc.output),
                     stderr=_text(exc.stderr),
                 )
-                # Don't close the pipes here: on Windows close() blocks on the reader
-                # thread until a grandchild releases the pipe, which would wait out
-                # its lifetime instead of the deadline. The daemon readers exit on
-                # their own once the pipe closes.
+                _close_streams(proc)
                 if check is not False and proc.returncode != 0:
                     raise PadrigError(result.args, result)
                 return result
@@ -296,7 +304,9 @@ class Padrig:
                 # the child; the CLI traps SIGTERM, so it would otherwise orphan.
                 proc.kill()
                 proc.wait()
+                _close_streams(proc)
                 raise
+            _close_streams(proc)
             result = CommandResult(
                 args=argv,
                 returncode=proc.returncode,
@@ -309,6 +319,7 @@ class Padrig:
             # KeyboardInterrupt or OOM here cannot orphan a --loop process.
             proc.kill()
             proc.wait()
+            _close_streams(proc)
             raise
         result = CommandResult(
             args=argv,
