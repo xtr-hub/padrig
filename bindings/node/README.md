@@ -24,6 +24,27 @@ The binding chooses its executable in this order: the `binary` option, then
 `PADRIG_BIN`, then the padrig executable on `PATH`. The package contains `index.js`,
 `index.d.ts`, `README.md`, and `package.json`.
 
+## Virtual gamepad setup
+
+The JSONL, UDP, socket, dump, and null backends work with just the CLI. Real
+virtual-gamepad backends use the platform driver or service:
+
+- macOS: install and run [OpenJoystickDriver](https://openjoystickdriver.net/),
+  enable its endpoint, and grant a control token. Provide the token through
+  `PADRIG_OJD_TOKEN` or a `0600` file named by `PADRIG_OJD_TOKEN_FILE`; set
+  `PADRIG_OJD_TOKEN_NAME` when the grant is not named `padrig`. Pass
+  `{ backend: 'ojd' }` or a profile such as `{ backend: 'ojd:generic' }`.
+- Windows: install the
+  [ViGEmBus driver](https://github.com/nefarius/ViGEmBus/releases) once, then
+  pass `{ backend: 'vigem' }`. When the driver is missing, `play()` throws
+  `PadrigError` with the ViGEmBus releases URL, and `padrig doctor` reports
+  `vigem bus       : NOT READY` with the same install hint.
+
+`padrig doctor` reports backend and service readiness before you play. Details
+are in [docs/backends.md](https://github.com/xtr-hub/padrig/blob/main/docs/backends.md),
+[docs/windows.md](https://github.com/xtr-hub/padrig/blob/main/docs/windows.md),
+and [docs/verification.md](https://github.com/xtr-hub/padrig/blob/main/docs/verification.md).
+
 ## Use
 
 ```js
@@ -76,6 +97,8 @@ function startLoop() {
   return child;
 }
 ```
+
+On Windows, use `'vigem'` in place of `'ojd'` with ViGEmBus installed.
 
 `validate`, `play`, `expect`, `remap`, and `demo` return
 `{ args, status, signal, stdout, stderr }`. `version()` and `versionAsync()`
