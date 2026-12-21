@@ -15,7 +15,39 @@ permissions:
   contents: read
 
 jobs:
+  verify:
+    # Gate every publish on the full suite so a tag cannot ship red code, and
+    # refuse a tag whose number disagrees with the packaged versions.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Python packaging tools
+        run: python3 -m pip install --quiet --disable-pip-version-check setuptools wheel build
+      - name: Build and test
+        run: |
+          make clean && make
+          make test
+          make test-install
+          make test-packages
+      - name: Tag matches the packaged versions
+        if: github.event_name == 'push'
+        run: |
+          set -eu
+          tag="${GITHUB_REF_NAME#v}"
+          grep -q "^VERSION := ${tag}$" Makefile
+          grep -q "\"version\": \"${tag}\"" bindings/node/package.json
+          grep -q "^version = ${tag}$" bindings/python/setup.cfg
+          grep -q "__version__ = \"${tag}\"" bindings/python/padrig/__init__.py
+          grep -q "#define PADRIG_VERSION \"${tag}\"" include/padrig/padrig.h
+
   pypi:
+    needs: verify
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
@@ -34,18 +66,71 @@ jobs:
           password: ${{ secrets.PYPI_API_TOKEN }}
 
   npm:
+    needs: verify
     if: github.event_name == 'push' || inputs.publish_npm
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      id-token: write
+      id-token: write   # OIDC trusted publishing; npm mints a per-run credential
     steps:
       - uses: actions/checkout@v4
+      # No registry-url: it would write a placeholder NODE_AUTH_TOKEN into .npmrc
+      # that npm prefers over OIDC and rejects with 404. The default registry is
+      # already npmjs.org, and npm >= 11.5 (Node 24) detects the OIDC environment.
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-          registry-url: 'https://registry.npmjs.org'
       - name: Publish to npm
-        run: npm publish ./bindings/node --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish ./bindings/node --access public --provenance
+
+  release:
+    needs: verify
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # create the release and upload assets
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Build release assets
+        run: |
+          set -eu
+          version="${GITHUB_REF_NAME#v}"
+          mkdir -p dist/release/python dist/release/node
+          git archive --prefix="padrig-${version}/" HEAD | gzip -n > "dist/release/padrig-${version}-source.tar.gz"
+          python3 -m pip install --quiet --disable-pip-version-check build
+          python3 -m build --outdir dist/release/python bindings/python
+          npm pack ./bindings/node --pack-destination dist/release/node
+          (cd dist/release && sha256sum "padrig-${version}-source.tar.gz" python/* node/* > SHA256SUMS)
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/release/padrig-*-source.tar.gz
+            dist/release/python/*
+            dist/release/node/*
+            dist/release/SHA256SUMS
+          body: |
+            padrig ${{ github.ref_name }} adds native Windows support.
+
+            - Windows virtual-gamepad backend via ViGEmBus (direct IOCTLs, no extra runtime)
+            - macOS playback and build fixes
+            - CI coverage on macOS, Linux, and Windows
+            - Python and Node.js bindings with bounded timeouts on every platform
+
+            Install with Homebrew (macOS/Linux):
+
+            ```sh
+            brew tap xtr-hub/padrig
+            brew install padrig
+            ```
+
+            Direct package artifacts are attached below: Python wheel and sdist,
+            the Node.js tarball, and a source tarball for building from source.
+            `SHA256SUMS` covers all four.
+          generate_release_notes: true
