@@ -223,17 +223,19 @@ endpoint.
 ## Windows virtual gamepad with vigem
 
 On Windows, padrig publishes a real virtual Xbox 360 Controller (USB
-045E:028E) through the [ViGEmBus](https://github.com/nefarius/ViGEmBus) driver.
-It talks to the bus directly, so no ViGEmClient.dll is needed. Install the
-driver once, then:
+045E:028E) through the [ViGEmBus driver](https://github.com/nefarius/ViGEmBus/releases).
+It talks to the bus directly, without ViGEmClient.dll. Install ViGEmBus once
+with administrator rights, then:
 
 ```sh
 ./build/padrig doctor    # reports "vigem bus       : ViGEmBus ready"
 ./build/padrig play --scenario examples/demo.jsonl --backend vigem --realtime
 ```
 
-The pad appears in XInput slots and games; `disconnect`, exit, or Ctrl-C of
-`--loop` unplugs it. Build and setup notes are in
+When ViGEmBus is missing, `padrig play --backend vigem` prints the ViGEmBus
+releases URL and `padrig doctor` reports `vigem bus       : NOT READY` with the
+same install hint. The pad appears in XInput slots and games; `disconnect`,
+exit, or Ctrl-C of `--loop` unplugs it. Build and setup notes are in
 [docs/windows.md](docs/windows.md), backend details in
 [docs/backends.md](docs/backends.md).
 

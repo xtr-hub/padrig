@@ -38,8 +38,8 @@ Windows-style path) so MSYS does not rewrite the install prefix.
 ## Virtual gamepad with vigem
 
 Install the [ViGEmBus driver](https://github.com/nefarius/ViGEmBus/releases)
-once (administrator rights). padrig talks to the bus directly, so no
-ViGEmClient.dll or other runtime is needed.
+once with administrator rights. padrig talks to the bus directly, without
+ViGEmClient.dll or another runtime.
 
 ```sh
 ./build/padrig doctor    # reports "vigem bus       : ViGEmBus ready"
@@ -49,6 +49,16 @@ ViGEmClient.dll or other runtime is needed.
 The pad appears as an Xbox 360 Controller (USB 045E:028E) in XInput slots and
 in games. `disconnect`, exit, or Ctrl-C of `--loop` unplugs it. Details and
 limitations are in [backends.md](backends.md).
+
+When ViGEmBus is missing, `play` fails at open with the releases URL:
+
+```text
+padrig: vigem: ViGEmBus not found; install it from https://github.com/nefarius/ViGEmBus/releases (see docs/windows.md)
+```
+
+`padrig doctor` shows `vigem bus       : NOT READY - ViGEmBus not found` with
+the same install hint. A driver that cannot be opened or is too old reports a
+win32 error code instead.
 
 ## Platform-specific pieces
 

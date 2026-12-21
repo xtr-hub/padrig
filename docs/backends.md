@@ -178,15 +178,17 @@ directly to the endpoint.
 ## vigem: virtual Xbox 360 pad on Windows
 
 vigem publishes a real virtual Xbox 360 Controller (USB 045E:028E) through the
-[ViGEmBus](https://github.com/nefarius/ViGEmBus) driver. It sends the bus
-IOCTLs directly, so no ViGEmClient.dll or other runtime is needed. The pad
-shows up in XInput slots, controller monitors, and games.
+[ViGEmBus driver](https://github.com/nefarius/ViGEmBus/releases). It sends the
+bus IOCTLs directly, without ViGEmClient.dll or another runtime. The pad shows
+up in XInput slots, controller monitors, and games.
 
 ### Prerequisites
 
-Install the ViGEmBus driver once (administrator rights). `padrig doctor`
-reports `vigem bus       : ViGEmBus ready` when the bus answers; without the driver
-the backend fails at open with `vigem: ViGEmBus not found (install the ViGEmBus driver)`.
+Install the ViGEmBus driver once with administrator rights. `padrig doctor`
+reports `vigem bus       : ViGEmBus ready` when the bus answers. Without the
+driver it reports `vigem bus       : NOT READY - ViGEmBus not found` with the
+releases URL, and `play` fails at open with `vigem: ViGEmBus not found` and
+the same link.
 
 ### Usage
 

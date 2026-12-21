@@ -101,7 +101,8 @@ check the token, endpoint socket, and OJD permissions first.
 
 With the ViGEmBus driver installed, padrig publishes a virtual Xbox 360
 Controller to XInput. `padrig doctor` reports `vigem bus       : ViGEmBus ready`
-before you play.
+before you play. A `NOT READY` line includes the ViGEmBus releases URL to
+install the driver.
 
 ```sh
 ./build/padrig doctor

@@ -27,7 +27,8 @@ Typical uses:
   `GCXboxGamepad`, while macOS lists it as Xbox Wireless Controller. Setup,
   profiles, and the token environment variable are documented in
   [`../backends.md`](../backends.md). On Windows, `--backend vigem` publishes a
-  virtual Xbox 360 pad through the ViGEmBus driver instead. Add `--repeat N` or `--loop` to keep a
+  virtual Xbox 360 pad through the
+  [ViGEmBus driver](https://github.com/nefarius/ViGEmBus/releases) instead. Add `--repeat N` or `--loop` to keep a
   deterministic sweep running while you observe the application or remote-play
   host; see [`../verification.md`](../verification.md) for the layer-by-layer
   checks.

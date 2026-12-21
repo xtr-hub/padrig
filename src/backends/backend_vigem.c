@@ -115,7 +115,9 @@ static HANDLE vigem_open_bus(char *err, size_t errcap) {
     HDEVINFO set = SetupDiGetClassDevsA(&kVigemBusGuid, NULL, NULL,
                                         DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
     if (set == INVALID_HANDLE_VALUE) {
-        set_err(err, errcap, "vigem: ViGEmBus not found (install the ViGEmBus driver)");
+        set_err(err, errcap,
+                "vigem: ViGEmBus not found; install it from "
+                "https://github.com/nefarius/ViGEmBus/releases (see docs/windows.md)");
         return INVALID_HANDLE_VALUE;
     }
     HANDLE bus = INVALID_HANDLE_VALUE;
@@ -154,7 +156,9 @@ static HANDLE vigem_open_bus(char *err, size_t errcap) {
         /* No interfaces means the driver is absent; an interface we could not
          * open is a different problem. */
         if (!saw_interface)
-            set_err(err, errcap, "vigem: ViGEmBus not found (install the ViGEmBus driver)");
+            set_err(err, errcap,
+                    "vigem: ViGEmBus not found; install it from "
+                    "https://github.com/nefarius/ViGEmBus/releases (see docs/windows.md)");
         else
             set_err(err, errcap, "vigem: cannot open the ViGEmBus device (win32 error %lu)",
                     open_err);
@@ -348,10 +352,12 @@ padrig_backend_t *padrig_backend_vigem_open(char *err, size_t errcap) {
 
 /* Readiness check for `padrig doctor`; opens and closes the bus, no target. */
 int padrig_vigem_probe(char *detail, size_t detailcap) {
-    char err[256];
+    char err[320];
     HANDLE bus = vigem_open_bus(err, sizeof(err));
     if (bus == INVALID_HANDLE_VALUE) {
-        set_err(detail, detailcap, "%s", err);
+        const char *why = err;
+        if (strncmp(why, "vigem: ", 7) == 0) why += 7;
+        set_err(detail, detailcap, "%s", why);
         return -1;
     }
     CloseHandle(bus);

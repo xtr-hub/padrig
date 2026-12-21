@@ -46,8 +46,10 @@ endpoint using a token the user created and checks that the endpoint socket
 belongs to the current user. Linux details are in [linux.md](linux.md).
 
 On Windows, vigem opens the ViGEmBus driver directly; installing the driver
-needs administrator rights, playback runs as a normal user. Windows details
-are in [windows.md](windows.md).
+needs administrator rights, and playback runs as a normal user. Install it
+from the official
+[ViGEmBus releases](https://github.com/nefarius/ViGEmBus/releases). Windows
+details are in [windows.md](windows.md).
 
 ## Network and socket backends
 

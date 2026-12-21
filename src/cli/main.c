@@ -1042,8 +1042,10 @@ static int cmd_doctor(void) {
     }
 #ifdef _WIN32
     char vigem_detail[512];
-    (void)padrig_vigem_probe(vigem_detail, sizeof(vigem_detail));
-    printf("  vigem bus       : %s\n", vigem_detail);
+    if (padrig_vigem_probe(vigem_detail, sizeof(vigem_detail)) == 0)
+        printf("  vigem bus       : %s\n", vigem_detail);
+    else
+        printf("  vigem bus       : NOT READY - %s\n", vigem_detail);
 #else
     printf("  vigem bus       : only available on Windows (ViGEmBus)\n");
 #endif
