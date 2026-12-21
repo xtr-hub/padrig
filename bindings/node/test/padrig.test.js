@@ -21,7 +21,7 @@ const gate = path.join(repoRoot, 'examples', 'gate_matrix.jsonl');
 const golden = path.join(repoRoot, 'tests', 'golden', 'gate_matrix.wire.jsonl');
 
 test('version', () => {
-  assert.equal(padrig.version(), 'padrig 0.1.0');
+  assert.equal(padrig.version(), 'padrig 0.2.0');
 });
 
 test('validate quiet, non-quiet and remap file', () => {
@@ -139,7 +139,7 @@ test('expect with remap snapshots mapped output', () => {
 });
 
 test('async API mirrors sync API', async () => {
-  assert.equal(await padrig.versionAsync(), 'padrig 0.1.0');
+  assert.equal(await padrig.versionAsync(), 'padrig 0.2.0');
   const validate = await padrig.validateAsync(scenario);
   assert.equal(validate.status, 0);
   const remapped = await padrig.remapAsync(scenario, { remap: 'A=B,B=A' });

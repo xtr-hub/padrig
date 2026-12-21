@@ -9,7 +9,7 @@
 #include "padrig/scenario.h"
 
 #ifndef PADRIG_VERSION
-#define PADRIG_VERSION "0.1.0"
+#define PADRIG_VERSION "0.2.0"
 #endif
 
 #endif /* PADRIG_PADRIG_H */

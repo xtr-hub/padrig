@@ -31,8 +31,8 @@ class PadrigBindingTests(unittest.TestCase):
         cls.tmp.cleanup()
 
     def test_version(self):
-        self.assertEqual(CLIENT.version(), "padrig 0.1.0")
-        self.assertRegex(padrig.__version__, r"^0\.1\.0$")
+        self.assertEqual(CLIENT.version(), "padrig 0.2.0")
+        self.assertRegex(padrig.__version__, r"^0\.2\.0$")
 
     def test_validate_quiet_and_nonquiet(self):
         quiet = CLIENT.validate(REPO / "examples" / "press_a.jsonl")
@@ -282,7 +282,7 @@ class PadrigBindingTests(unittest.TestCase):
             CLIENT.popen(["version"], text=False)
 
     def test_version_accepts_cwd(self):
-        self.assertEqual(CLIENT.version(cwd=REPO), "padrig 0.1.0")
+        self.assertEqual(CLIENT.version(cwd=REPO), "padrig 0.2.0")
 
     def test_module_level_popen_exists(self):
         proc = padrig.popen(["version"], stdout=subprocess.PIPE)

@@ -79,7 +79,7 @@ function startLoop() {
 
 `validate`, `play`, `expect`, `remap`, and `demo` return
 `{ args, status, signal, stdout, stderr }`. `version()` and `versionAsync()`
-return the CLI version line, for example `padrig 0.1.0`; `spawn()` returns a
+return the CLI version line, for example `padrig 0.2.0`; `spawn()` returns a
 `ChildProcess`. Non-zero exits throw `PadrigError` unless you pass
 `check: false`; the error has `.status`, `.stdout`, `.stderr`, and `.result`.
 The sync and async helpers throw `PadrigNotFoundError` when the binary is

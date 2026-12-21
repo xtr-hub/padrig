@@ -55,7 +55,7 @@ done
 pc="$prefix/lib/pkgconfig/padrig.pc"
 grep -q "^prefix=$prefix$" "$pc" || fail "pkg-config prefix mismatch"
 grep -q '^Name: padrig$' "$pc" || fail "pkg-config name missing"
-grep -q '^Version: 0.1.0$' "$pc" || fail "pkg-config version missing"
+grep -q '^Version: 0.2.0$' "$pc" || fail "pkg-config version missing"
 grep -q -- '-lpadrig' "$pc" || fail "pkg-config Libs missing -lpadrig"
 
 if command -v pkg-config >/dev/null 2>&1 && pkg-config --version >/dev/null 2>&1; then

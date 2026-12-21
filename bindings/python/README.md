@@ -66,7 +66,7 @@ stdout, stderr = proc.communicate()
 
 `validate`, `play`, `expect`, `remap`, and `demo` return a `CommandResult` with
 `args`, `returncode`, `stdout`, `stderr`, and an `ok` property. `version()`
-returns the CLI version line, for example `padrig 0.1.0`; `popen()` returns a
+returns the CLI version line, for example `padrig 0.2.0`; `popen()` returns a
 `subprocess.Popen`. Non-zero exits raise `PadrigError` unless you pass
 `check=False`; the error has `.returncode`, `.stdout`, `.stderr`, and `.result`.
 Missing binaries raise `PadrigNotFoundError`. Pass a positive `timeout=`
