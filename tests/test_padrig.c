@@ -1253,7 +1253,7 @@ static void test_sleep_ms(unsigned ms) {
 #else
     struct timeval tv;
     tv.tv_sec = ms / 1000;
-    tv.tv_usec = (long)(ms % 1000) * 1000;
+    tv.tv_usec = (ms % 1000) * 1000;
     select(0, NULL, NULL, NULL, &tv);
 #endif
 }
