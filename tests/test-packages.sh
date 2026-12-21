@@ -21,6 +21,7 @@ fail() {
 
 [ -x "$ROOT/build/padrig" ] || fail "build/padrig missing (run make first)"
 expected_version=$("$ROOT/build/padrig" version)
+expected_bare=${expected_version#padrig }
 
 if command -v python3 >/dev/null 2>&1 && python3 -m pip --version >/dev/null 2>&1; then
     build_flags=""
@@ -42,11 +43,15 @@ if command -v python3 >/dev/null 2>&1 && python3 -m pip --version >/dev/null 2>&
             $build_flags --target "$tmp/py" ./bindings/python
     fi
     PYTHONPATH="$tmp/py" PADRIG_BIN="$ROOT/build/padrig" \
-        EXPECTED_VERSION="$expected_version" python3 - <<'PY'
+        EXPECTED_VERSION="$expected_version" EXPECTED_BARE="$expected_bare" python3 - <<'PY'
+import importlib.metadata
 import os
 import padrig
 
 assert padrig.version() == os.environ["EXPECTED_VERSION"], padrig.version()
+# Pin the installed metadata too, so setup.cfg/__version__ drift fails here.
+assert padrig.__version__ == os.environ["EXPECTED_BARE"], padrig.__version__
+assert importlib.metadata.version("padrig") == os.environ["EXPECTED_BARE"]
 assert padrig.validate("examples/press_a.jsonl").ok
 mapped = padrig.play("examples/press_a.jsonl", backend="jsonl", remap="A=B,B=A")
 assert '"buttons":8192' in mapped.stdout
@@ -63,11 +68,14 @@ if command -v npm >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
     npm install --silent --ignore-scripts --no-audit --no-fund \
         --prefix "$tmp/node_app" "$tgz"
     NODE_PATH="$tmp/node_app/node_modules" PADRIG_BIN="$ROOT/build/padrig" \
-        EXPECTED_VERSION="$expected_version" node - <<'JS'
+        EXPECTED_VERSION="$expected_version" EXPECTED_BARE="$expected_bare" node - <<'JS'
 const padrig = require("padrig");
 if (padrig.version() !== process.env.EXPECTED_VERSION) {
   throw new Error("unexpected version: " + padrig.version());
 }
+// Pin the installed metadata too, so package.json drift fails here.
+const meta = require("padrig/package.json").version;
+if (meta !== process.env.EXPECTED_BARE) throw new Error("metadata version: " + meta);
 const r = padrig.play("examples/press_a.jsonl", { backend: "jsonl", remap: "A=B,B=A" });
 if (!r.stdout.includes('"buttons":8192')) throw new Error("remap output missing");
 JS
