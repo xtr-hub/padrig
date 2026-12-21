@@ -311,15 +311,18 @@ class PadrigBindingTests(unittest.TestCase):
 
     def test_clean_exit_before_deadline_is_not_timeout(self):
         # The child exits 0 well before the deadline; a grandchild holds the pipe
-        # past it. The bound is on the CLI's lifetime, so this is not a timeout.
+        # past it. The bound is on the CLI's lifetime, so this is not a timeout and
+        # must not wait out the grandchild's EOF (closing the pipes would).
         code = (
             "import subprocess,sys;"
-            "subprocess.Popen([sys.executable,'-c','import time;time.sleep(0.8)'],"
+            "subprocess.Popen([sys.executable,'-c','import time;time.sleep(3)'],"
             "stdout=sys.stdout,stderr=sys.stderr);"
             "sys.stdout.write('done\\n');sys.stdout.flush();sys.exit(0)"
         )
         pyclient = padrig.Padrig(sys.executable)
+        t0 = time.monotonic()
         result = pyclient.run(["-c", code], timeout=0.2)
+        self.assertLess(time.monotonic() - t0, 2.0)
         self.assertEqual(result.returncode, 0)
         if os.name != "nt":
             # POSIX attaches partial output as bytes even in text mode; it must be
@@ -407,22 +410,24 @@ class PadrigBindingTests(unittest.TestCase):
         # The SIGKILL'd child must be reaped: returncode is -9, not an unreaped None.
         self.assertEqual(ctx.exception.result.returncode, -9)
 
-    def test_timeout_does_not_leak_reader_threads(self):
+    def test_timeout_with_grandchild_is_bounded_on_windows(self):
         if os.name != "nt":
-            self.skipTest("Windows reader threads only; POSIX communicate uses select")
-        # A grandchild holding the pipe past the deadline must not leave blocked
-        # reader threads accumulating across calls; the fds are closed on timeout.
+            self.skipTest("Windows reader-thread path; POSIX bounded test covers select")
+        # A grandchild holding the pipe past SIGKILL must not make run() wait for
+        # its EOF: closing the pipes blocks on the reader thread, so the timeout
+        # stays bounded by deadline+grace (~1.2s), not the grandchild's 3s hold.
         code = (
-            "import subprocess,sys;"
-            "subprocess.Popen([sys.executable,'-c','import time;time.sleep(1)'],"
+            "import subprocess,sys,time;"
+            "subprocess.Popen([sys.executable,'-c','import time;time.sleep(3)'],"
             "stdout=sys.stdout,stderr=sys.stderr);"
-            "sys.stdout.write('done\\n');sys.stdout.flush();sys.exit(0)"
+            "time.sleep(30)"
         )
         pyclient = padrig.Padrig(sys.executable)
-        baseline = threading.active_count()
-        for _ in range(4):
+        t0 = time.monotonic()
+        with self.assertRaises(padrig.PadrigTimeoutError) as ctx:
             pyclient.run(["-c", code], timeout=0.2)
-        self.assertLessEqual(threading.active_count(), baseline + 2)
+        self.assertLess(time.monotonic() - t0, 2.5)
+        self.assertIsInstance(ctx.exception.result.returncode, int)
 
     def test_popen_universal_newlines_alias_rejected(self):
         with self.assertRaises(TypeError):

@@ -127,14 +127,6 @@ def _text(value: Any) -> str:
     return value
 
 
-def _close_streams(proc: subprocess.Popen) -> None:
-    # A timed-out communicate() leaves Windows reader threads blocked on a pipe a
-    # grandchild still holds; close the fds so they exit instead of accumulating.
-    for stream in (proc.stdout, proc.stderr):
-        if stream is not None:
-            stream.close()
-
-
 def _option_arg(value: Any) -> str:
     # Mirror the argv coercion (and Node's toArgv): reject containers pre-spawn
     # rather than str()-coercing {} into a CLI argument that fails later.
@@ -278,7 +270,10 @@ class Padrig:
                     stdout=_text(exc.output),
                     stderr=_text(exc.stderr),
                 )
-                _close_streams(proc)
+                # Don't close the pipes here: on Windows close() blocks on the reader
+                # thread until a grandchild releases the pipe, which would wait out
+                # its lifetime instead of the deadline. The daemon readers exit on
+                # their own once the pipe closes.
                 if check is not False and proc.returncode != 0:
                     raise PadrigError(result.args, result)
                 return result
@@ -296,7 +291,6 @@ class Padrig:
                         out = kill_exc.output or grace_exc.output
                         errout = kill_exc.stderr or grace_exc.stderr
                         proc.wait()  # SIGKILL landed; reap so returncode is -9, not None
-                        _close_streams(proc)
             except BaseException:
                 # A KeyboardInterrupt during the grace window must still kill+reap
                 # the child; the CLI traps SIGTERM, so it would otherwise orphan.
